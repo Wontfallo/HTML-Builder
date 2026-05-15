@@ -1,0 +1,1808 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Single-File HTML Builder</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.2/Sortable.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --accent: #2563eb;
+      --ink: #111827;
+      --line: #dbe3ef;
+      --soft: #f6f8fb;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: var(--ink);
+      background:
+        linear-gradient(180deg, rgba(255,255,255,0.94), rgba(247,249,252,0.94)),
+        radial-gradient(circle at top left, rgba(37, 99, 235, 0.09), transparent 30%),
+        radial-gradient(circle at bottom right, rgba(20, 184, 166, 0.08), transparent 26%);
+    }
+
+    body.dark-mode {
+      --ink: #e5e7eb;
+      --line: #334155;
+      background:
+        linear-gradient(180deg, rgba(15,23,42,0.96), rgba(2,6,23,0.96)),
+        radial-gradient(circle at top left, rgba(59, 130, 246, 0.16), transparent 30%);
+    }
+
+    body.dark-mode .panel {
+      background: rgba(15, 23, 42, 0.92);
+      color: #e5e7eb;
+    }
+
+    body.dark-mode .component-tile,
+    body.dark-mode .property-input,
+    body.dark-mode .property-textarea,
+    body.dark-mode .property-select,
+    body.dark-mode select,
+    body.dark-mode input {
+      background: #111827;
+      border-color: #334155;
+      color: #e5e7eb;
+    }
+
+    body.dark-mode .canvas-shell {
+      background-color: #020617;
+    }
+
+    body.dark-mode .text-slate-900,
+    body.dark-mode .text-slate-700,
+    body.dark-mode .text-slate-600 {
+      color: #e5e7eb !important;
+    }
+
+    body.dark-mode .text-slate-500 {
+      color: #94a3b8 !important;
+    }
+
+    .app-shell {
+      height: 100vh;
+      display: grid;
+      grid-template-rows: 58px minmax(0, 1fr);
+    }
+
+    .workspace {
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 310px minmax(380px, 1fr) 330px;
+    }
+
+    .panel {
+      border-color: var(--line);
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(12px);
+    }
+
+    .component-tile {
+      transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+    }
+
+    .component-tile:hover {
+      border-color: #93c5fd;
+      box-shadow: 0 10px 26px rgba(15, 23, 42, 0.08);
+      transform: translateY(-1px);
+    }
+
+    .canvas-shell {
+      background-image:
+        linear-gradient(45deg, #eef3f8 25%, transparent 25%),
+        linear-gradient(-45deg, #eef3f8 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #eef3f8 75%),
+        linear-gradient(-45deg, transparent 75%, #eef3f8 75%);
+      background-size: 22px 22px;
+      background-position: 0 0, 0 11px, 11px -11px, -11px 0px;
+    }
+
+    .canvas-stage {
+      min-width: 100%;
+      width: max-content;
+      min-height: 100%;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 32px 64px 64px;
+    }
+
+    .canvas-stage.wide {
+      justify-content: flex-start;
+    }
+
+    #canvas {
+      position: relative;
+      width: 960px;
+      min-height: 720px;
+      overflow: hidden;
+      box-shadow: 0 22px 60px rgba(15, 23, 42, 0.12);
+    }
+
+    #canvas.glass-page {
+      border: 1px solid rgba(255, 255, 255, .48);
+      box-shadow: 0 24px 80px rgba(15, 23, 42, .22), inset 0 1px 0 rgba(255,255,255,.6);
+    }
+
+    .canvas-item {
+      position: absolute;
+      cursor: grab;
+      border: 1px solid transparent;
+      outline: 0 solid transparent;
+      transition: border-color 120ms ease, outline-color 120ms ease, box-shadow 120ms ease;
+    }
+
+    .canvas-item.dragging {
+      cursor: grabbing;
+      transition: none;
+      z-index: 40;
+    }
+
+    .canvas-item:hover {
+      border-color: #bfdbfe;
+    }
+
+    .canvas-item.selected {
+      border-color: var(--accent);
+      outline: 3px solid rgba(37, 99, 235, 0.14);
+      z-index: 5;
+    }
+
+    .quick-actions {
+      display: none;
+      position: absolute;
+      top: -16px;
+      right: 10px;
+      gap: 4px;
+      z-index: 20;
+    }
+
+    .canvas-item.selected .quick-actions {
+      display: flex;
+    }
+
+    .quick-actions button {
+      width: 28px;
+      height: 28px;
+      display: grid;
+      place-items: center;
+      border: 1px solid #cbd5e1;
+      border-radius: 999px;
+      background: #fff;
+      color: #334155;
+      box-shadow: 0 8px 18px rgba(15, 23, 42, 0.12);
+    }
+
+    .sortable-ghost {
+      opacity: 0.38;
+      background: #dbeafe;
+    }
+
+    .sortable-chosen {
+      cursor: grabbing;
+    }
+
+    .drop-active {
+      outline: 2px dashed #60a5fa;
+      outline-offset: 8px;
+      background: #f8fbff;
+    }
+
+    .snap-grid {
+      background-image:
+        linear-gradient(to right, rgba(37, 99, 235, 0.11) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(37, 99, 235, 0.11) 1px, transparent 1px);
+      background-position: 0 0;
+    }
+
+    .resize-handle {
+      display: none;
+      position: absolute;
+      right: -7px;
+      bottom: -7px;
+      width: 14px;
+      height: 14px;
+      border-radius: 4px;
+      border: 2px solid #fff;
+      background: var(--accent);
+      box-shadow: 0 2px 8px rgba(15, 23, 42, .25);
+      cursor: nwse-resize;
+      z-index: 25;
+    }
+
+    .canvas-item.selected .resize-handle {
+      display: block;
+    }
+
+    [contenteditable="true"]:focus {
+      outline: 2px solid rgba(37, 99, 235, 0.25);
+      outline-offset: 3px;
+      border-radius: 6px;
+    }
+
+    .property-input,
+    .property-textarea,
+    .property-select {
+      width: 100%;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      background: #fff;
+      padding: 8px 10px;
+      font-size: 13px;
+      color: #0f172a;
+    }
+
+    .property-textarea {
+      min-height: 88px;
+      resize: vertical;
+    }
+
+    .property-input[type="color"] {
+      padding: 3px;
+      height: 38px;
+    }
+
+    .modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      background: rgba(15, 23, 42, 0.68);
+      padding: 22px;
+    }
+
+    .modal-backdrop.open {
+      display: grid;
+      place-items: center;
+    }
+
+    .modal-frame {
+      width: min(1180px, 96vw);
+      height: min(820px, 92vh);
+      overflow: hidden;
+      border-radius: 14px;
+      background: #fff;
+      box-shadow: 0 30px 80px rgba(0, 0, 0, 0.35);
+      display: grid;
+      grid-template-rows: 52px minmax(0, 1fr);
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 22px;
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 160ms ease, transform 160ms ease;
+      z-index: 70;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    @media (max-width: 1100px) {
+      .workspace {
+        grid-template-columns: 270px minmax(360px, 1fr);
+      }
+
+      #propertiesPanel {
+        position: fixed;
+        right: 14px;
+        top: 72px;
+        bottom: 14px;
+        width: min(330px, calc(100vw - 28px));
+        z-index: 30;
+        border: 1px solid var(--line);
+        box-shadow: 0 18px 50px rgba(15, 23, 42, 0.18);
+      }
+    }
+
+    @media (max-width: 760px) {
+      .app-shell {
+        height: auto;
+        min-height: 100vh;
+      }
+
+      .workspace {
+        display: block;
+      }
+
+      #libraryPanel,
+      #propertiesPanel {
+        position: static;
+        width: 100%;
+        height: auto;
+        max-height: none;
+      }
+
+      #canvasScroll {
+        height: 72vh;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="panel border-b px-4 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="h-9 w-9 rounded-lg bg-blue-600 text-white grid place-items-center">
+          <i data-lucide="layout-template"></i>
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-sm font-bold leading-tight truncate">Single-File HTML Builder</h1>
+          <p class="text-xs text-slate-500 truncate">Build polished pages, export a standalone HTML file.</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <select id="themeMode" class="hidden md:block h-9 rounded-lg border border-slate-300 bg-white px-2 text-sm font-semibold" aria-label="Page theme">
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+        <select id="pagePreset" class="hidden lg:block h-9 rounded-lg border border-slate-300 bg-white px-2 text-sm font-semibold" aria-label="Page size">
+          <option value="960x720">Slide 4:3</option>
+          <option value="1280x720">Slide 16:9</option>
+          <option value="816x1056">Letter</option>
+          <option value="1080x1350">Social</option>
+          <option value="custom">Custom</option>
+        </select>
+        <select id="templateSelect" class="hidden xl:block h-9 rounded-lg border border-slate-300 bg-white px-2 text-sm font-semibold" aria-label="Starter template">
+          <option value="">Templates</option>
+          <option value="executive">Executive Brief</option>
+          <option value="pitch">Startup Pitch</option>
+          <option value="report">Data Report</option>
+          <option value="portfolio">Portfolio</option>
+          <option value="event">Event Promo</option>
+        </select>
+        <label class="hidden xl:flex h-9 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold uppercase tracking-wide text-slate-500">
+          Snap
+          <input id="snapSize" class="w-14 border-0 p-0 text-sm font-semibold text-slate-900 focus:ring-0" type="number" min="1" max="80" value="16">
+        </label>
+        <input id="fileName" class="hidden sm:block h-9 w-44 rounded-lg border border-slate-300 px-3 text-sm" value="index.html" aria-label="Export file name">
+        <button id="previewBtn" class="h-9 px-3 rounded-lg border border-slate-300 bg-white text-sm font-semibold hover:bg-slate-50 inline-flex items-center gap-2">
+          <i data-lucide="eye" class="h-4 w-4"></i>
+          Preview
+        </button>
+        <button id="clearBtn" class="h-9 px-3 rounded-lg border border-slate-300 bg-white text-sm font-semibold hover:bg-slate-50 inline-flex items-center gap-2">
+          <i data-lucide="trash-2" class="h-4 w-4"></i>
+          Clear
+        </button>
+        <button id="exportBtn" class="h-9 px-3 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 inline-flex items-center gap-2">
+          <i data-lucide="download" class="h-4 w-4"></i>
+          Export
+        </button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <aside id="libraryPanel" class="panel border-r overflow-auto">
+        <div class="p-4 border-b border-slate-200">
+          <h2 class="text-xs font-bold uppercase tracking-wide text-slate-500">Components</h2>
+          <p class="mt-1 text-sm text-slate-600">Drag a block into the page, then tune it on the right.</p>
+        </div>
+        <div id="componentLibrary" class="p-4 space-y-5"></div>
+      </aside>
+
+      <section id="canvasScroll" class="canvas-shell overflow-auto">
+        <div id="canvasStage" class="canvas-stage">
+          <div id="canvas" class="bg-white rounded-sm border border-slate-200 overflow-hidden" aria-label="Page canvas"></div>
+        </div>
+      </section>
+
+      <aside id="propertiesPanel" class="panel border-l overflow-auto">
+        <div class="p-4 border-b border-slate-200 flex items-center justify-between">
+          <div>
+            <h2 class="text-xs font-bold uppercase tracking-wide text-slate-500">Properties</h2>
+            <p id="selectedLabel" class="mt-1 text-sm text-slate-600">No block selected</p>
+          </div>
+          <button id="deselectBtn" class="h-8 w-8 hidden rounded-lg border border-slate-300 bg-white hover:bg-slate-50" title="Deselect">
+            <i data-lucide="x" class="h-4 w-4 mx-auto"></i>
+          </button>
+        </div>
+        <form id="propertyForm" class="p-4 space-y-4"></form>
+      </aside>
+    </main>
+  </div>
+
+  <div id="previewModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Page preview">
+    <div class="modal-frame">
+      <div class="border-b border-slate-200 px-4 flex items-center justify-between">
+        <div class="text-sm font-semibold">Preview</div>
+        <button id="closePreviewBtn" class="h-9 w-9 rounded-lg border border-slate-300 hover:bg-slate-50" title="Close preview">
+          <i data-lucide="x" class="h-4 w-4 mx-auto"></i>
+        </button>
+      </div>
+      <iframe id="previewFrame" title="Export preview" class="w-full h-full bg-white"></iframe>
+    </div>
+  </div>
+
+  <div id="toast" class="toast rounded-lg bg-slate-950 px-4 py-3 text-sm font-medium text-white shadow-2xl"></div>
+
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script>
+    const state = {
+      page: {
+        width: 960,
+        height: 720,
+        background: '#ffffff',
+        backgroundMode: 'solid',
+        gradientFrom: '#eff6ff',
+        gradientTo: '#ccfbf1',
+        gradientAngle: 135,
+        glassTint: '#ffffff',
+        glassOpacity: 74,
+        glassBlur: 18,
+        theme: 'light',
+        snap: 16,
+        showGrid: true
+      },
+      items: [
+        createComponent('hero'),
+        createComponent('text'),
+        createComponent('twoColumn'),
+        createComponent('cta')
+      ],
+      selectedId: null,
+      draggedType: null
+    };
+
+    const componentMeta = {
+      hero: { name: 'Hero Header', category: 'Headers', icon: 'sparkles' },
+      heading: { name: 'Heading', category: 'Typography', icon: 'heading' },
+      text: { name: 'Paragraph', category: 'Typography', icon: 'pilcrow' },
+      quote: { name: 'Blockquote', category: 'Typography', icon: 'quote' },
+      list: { name: 'List', category: 'Typography', icon: 'list' },
+      image: { name: 'Image', category: 'Media', icon: 'image' },
+      video: { name: 'Video Embed', category: 'Media', icon: 'video' },
+      button: { name: 'Button', category: 'Interactive', icon: 'mouse-pointer-click' },
+      cta: { name: 'Call to Action', category: 'Interactive', icon: 'megaphone' },
+      divider: { name: 'Divider', category: 'Layout', icon: 'minus' },
+      container: { name: 'Container', category: 'Layout', icon: 'box' },
+      twoColumn: { name: 'Two Columns', category: 'Layout', icon: 'columns-2' },
+      threeColumn: { name: 'Three Columns', category: 'Layout', icon: 'columns-3' },
+      chart: { name: 'Bar Chart', category: 'Data', icon: 'bar-chart-3' }
+      ,card: { name: 'Feature Card', category: 'Cards', icon: 'badge-check' }
+      ,profileCard: { name: 'Profile Card', category: 'Cards', icon: 'user-round' }
+      ,statCard: { name: 'Stat Card', category: 'Cards', icon: 'badge-percent' }
+      ,priceCard: { name: 'Pricing Card', category: 'Cards', icon: 'credit-card' }
+    };
+
+    const canvas = document.getElementById('canvas');
+    const propertyForm = document.getElementById('propertyForm');
+    const selectedLabel = document.getElementById('selectedLabel');
+    const deselectBtn = document.getElementById('deselectBtn');
+    const previewModal = document.getElementById('previewModal');
+    const previewFrame = document.getElementById('previewFrame');
+    const toastEl = document.getElementById('toast');
+
+    function uid() {
+      return 'cmp_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+    }
+
+    function createComponent(type) {
+      const base = {
+        id: uid(),
+        type,
+        layout: defaultLayout(type),
+        props: {
+          background: '#ffffff',
+          textColor: '#111827',
+          padding: '48',
+          align: 'left'
+        }
+      };
+
+      const presets = {
+        hero: {
+          eyebrow: 'Proposal overview',
+          title: 'A polished page built without code',
+          body: 'Compose sharp presentation pages, client reports, proposals, and one-off microsites with reusable sections.',
+          buttonText: 'Get started',
+          href: 'https://example.com',
+          background: '#eef6ff',
+          textColor: '#0f172a',
+          accentColor: '#2563eb',
+          padding: '72',
+          align: 'left'
+        },
+        heading: {
+          text: 'Section heading',
+          level: 'h2',
+          size: '36',
+          background: '#ffffff',
+          padding: '36',
+          align: 'left'
+        },
+        text: {
+          text: 'Use this paragraph to explain the idea, summarize findings, or add narrative context. Click the text directly on the canvas to edit it inline.',
+          size: '18',
+          lineHeight: '1.7',
+          background: '#ffffff',
+          padding: '36',
+          align: 'left'
+        },
+        quote: {
+          quote: 'Great documents feel clear before they feel decorative.',
+          cite: 'Design principle',
+          background: '#f8fafc',
+          accentColor: '#0f766e',
+          padding: '44'
+        },
+        list: {
+          title: 'Key points',
+          items: 'Clear structure\\nResponsive sections\\nStandalone HTML export',
+          background: '#ffffff',
+          accentColor: '#2563eb',
+          padding: '36'
+        },
+        image: {
+          src: 'https://images.unsplash.com/photo-1497366754035-f200968a6e72?auto=format&fit=crop&w=1400&q=80',
+          alt: 'Modern workspace',
+          caption: 'Optional caption for context.',
+          radius: '12',
+          background: '#ffffff',
+          padding: '32'
+        },
+        video: {
+          url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+          title: 'Embedded video',
+          background: '#ffffff',
+          padding: '32'
+        },
+        button: {
+          text: 'Open link',
+          href: 'https://example.com',
+          background: '#ffffff',
+          buttonBg: '#2563eb',
+          buttonText: '#ffffff',
+          align: 'left',
+          padding: '32'
+        },
+        cta: {
+          title: 'Ready for the next step?',
+          body: 'Close with a concise action and a strong link destination.',
+          buttonText: 'Contact us',
+          href: 'mailto:hello@example.com',
+          background: '#0f172a',
+          textColor: '#ffffff',
+          buttonBg: '#ffffff',
+          buttonTextColor: '#0f172a',
+          padding: '56',
+          align: 'center'
+        },
+        divider: {
+          background: '#ffffff',
+          lineColor: '#cbd5e1',
+          padding: '24'
+        },
+        container: {
+          title: 'Information panel',
+          body: 'Use a contained section for summaries, notes, or emphasized details.',
+          background: '#ffffff',
+          panelBg: '#f8fafc',
+          accentColor: '#2563eb',
+          padding: '36'
+        },
+        twoColumn: {
+          titleLeft: 'Challenge',
+          bodyLeft: 'Describe the current state, problem, or opportunity in a focused block.',
+          titleRight: 'Approach',
+          bodyRight: 'Pair it with the plan, solution, or measurable outcome.',
+          background: '#ffffff',
+          panelBg: '#f8fafc',
+          accentColor: '#2563eb',
+          padding: '44'
+        },
+        threeColumn: {
+          titleOne: 'Plan',
+          bodyOne: 'Define the work.',
+          titleTwo: 'Build',
+          bodyTwo: 'Create the deliverable.',
+          titleThree: 'Share',
+          bodyThree: 'Export one HTML file.',
+          background: '#ffffff',
+          panelBg: '#f8fafc',
+          accentColor: '#0f766e',
+          padding: '44'
+        },
+        chart: {
+          title: 'Performance by quarter',
+          labels: 'Q1,Q2,Q3,Q4',
+          values: '12,19,15,24',
+          background: '#ffffff',
+          chartColor: '#2563eb',
+          padding: '44'
+        },
+        card: {
+          title: 'Feature card',
+          body: 'A compact card for benefits, deliverables, risks, or milestones.',
+          kicker: 'Highlight',
+          background: '#ffffff',
+          textColor: '#0f172a',
+          accentColor: '#2563eb',
+          padding: '26'
+        },
+        profileCard: {
+          name: 'Alex Morgan',
+          role: 'Project Lead',
+          bio: 'Add a short profile, stakeholder note, or speaker biography.',
+          image: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=500&q=80',
+          background: '#ffffff',
+          textColor: '#0f172a',
+          accentColor: '#0f766e',
+          padding: '24'
+        },
+        statCard: {
+          label: 'Revenue impact',
+          value: '38%',
+          body: 'Projected improvement from the recommended path.',
+          background: '#ecfeff',
+          textColor: '#0f172a',
+          accentColor: '#0891b2',
+          padding: '24'
+        },
+        priceCard: {
+          title: 'Professional',
+          price: '$4,800',
+          body: 'Strategy, design, build, and final single-file delivery.',
+          buttonText: 'Choose plan',
+          href: 'mailto:hello@example.com',
+          background: '#111827',
+          textColor: '#ffffff',
+          accentColor: '#60a5fa',
+          padding: '26'
+        }
+      };
+
+      base.props = { ...base.props, ...presets[type] };
+      return base;
+    }
+
+    function defaultLayout(type) {
+      const sizes = {
+        hero: [760, 300],
+        heading: [560, 120],
+        text: [620, 170],
+        quote: [620, 180],
+        list: [520, 230],
+        image: [620, 360],
+        video: [640, 380],
+        button: [260, 100],
+        cta: [620, 250],
+        divider: [620, 50],
+        container: [560, 220],
+        twoColumn: [760, 260],
+        threeColumn: [820, 250],
+        chart: [680, 420],
+        card: [320, 220],
+        profileCard: [320, 300],
+        statCard: [280, 190],
+        priceCard: [330, 310]
+      };
+      const [width, height] = sizes[type] || [360, 220];
+      return { x: 48, y: 48, width, height, z: 1 };
+    }
+
+    function makeItem(type, layout = {}, props = {}) {
+      const item = createComponent(type);
+      item.layout = { ...item.layout, ...layout };
+      item.props = { ...item.props, ...props };
+      return item;
+    }
+
+    function templateDefinitions() {
+      return {
+        executive: {
+          page: {
+            width: 1280,
+            height: 720,
+            theme: 'light',
+            backgroundMode: 'gradient',
+            background: '#ffffff',
+            gradientFrom: '#f8fafc',
+            gradientTo: '#dbeafe',
+            gradientAngle: 140
+          },
+          items: [
+            makeItem('hero', { x: 54, y: 52, width: 610, height: 282, z: 1 }, { eyebrow: 'Executive brief', title: 'Quarterly strategy update', body: 'A crisp narrative for priorities, tradeoffs, and measurable outcomes.', background: '#ffffff', accentColor: '#1d4ed8', padding: '42' }),
+            makeItem('statCard', { x: 706, y: 68, width: 220, height: 178, z: 2 }, { label: 'Pipeline', value: '$2.4M', body: 'Qualified opportunities in motion.', background: '#ffffff', accentColor: '#1d4ed8' }),
+            makeItem('statCard', { x: 954, y: 68, width: 220, height: 178, z: 3 }, { label: 'Efficiency', value: '18%', body: 'Cycle-time reduction target.', background: '#ecfeff', accentColor: '#0f766e' }),
+            makeItem('twoColumn', { x: 54, y: 380, width: 740, height: 236, z: 4 }, { titleLeft: 'Decision needed', titleRight: 'Recommendation', background: '#ffffff', panelBg: '#f8fafc', padding: '28' }),
+            makeItem('card', { x: 834, y: 354, width: 340, height: 262, z: 5 }, { kicker: 'Next 30 days', title: 'Focus on adoption', body: 'Ship enablement assets, measure activation, and tighten feedback loops.', accentColor: '#0f766e' })
+          ]
+        },
+        pitch: {
+          page: {
+            width: 1280,
+            height: 720,
+            theme: 'dark',
+            backgroundMode: 'glass',
+            background: '#020617',
+            gradientFrom: '#1e3a8a',
+            gradientTo: '#7c3aed',
+            gradientAngle: 130,
+            glassTint: '#0f172a',
+            glassOpacity: 62
+          },
+          items: [
+            makeItem('hero', { x: 70, y: 64, width: 650, height: 312, z: 1 }, { eyebrow: 'Investor pitch', title: 'The faster way to package insight', body: 'Turn complex work into polished, single-file pages that travel cleanly.', background: '#0f172a', textColor: '#ffffff', accentColor: '#60a5fa', padding: '42' }),
+            makeItem('priceCard', { x: 798, y: 74, width: 330, height: 318, z: 2 }, { title: 'Market wedge', price: '4.7x', body: 'Faster production for proposals, reports, and decision pages.', background: '#1e293b', textColor: '#ffffff', accentColor: '#a78bfa' }),
+            makeItem('threeColumn', { x: 80, y: 438, width: 1040, height: 198, z: 3 }, { titleOne: 'Create', titleTwo: 'Customize', titleThree: 'Export', background: '#334155', panelBg: '#f8fafc', accentColor: '#60a5fa', padding: '24' })
+          ]
+        },
+        report: {
+          page: {
+            width: 816,
+            height: 1056,
+            theme: 'light',
+            backgroundMode: 'solid',
+            background: '#ffffff',
+            gradientFrom: '#f8fafc',
+            gradientTo: '#e0f2fe',
+            gradientAngle: 180
+          },
+          items: [
+            makeItem('heading', { x: 64, y: 64, width: 560, height: 90, z: 1 }, { text: 'Performance report', size: '42', background: '#ffffff' }),
+            makeItem('text', { x: 64, y: 150, width: 620, height: 118, z: 2 }, { text: 'A readable report layout with room for narrative, metrics, and visual evidence.', background: '#ffffff', padding: '18' }),
+            makeItem('chart', { x: 64, y: 300, width: 650, height: 360, z: 3 }, { title: 'Monthly results', labels: 'Jan,Feb,Mar,Apr,May,Jun', values: '14,18,16,25,29,34', chartColor: '#0f766e', padding: '28' }),
+            makeItem('twoColumn', { x: 64, y: 710, width: 650, height: 230, z: 4 }, { titleLeft: 'What changed', titleRight: 'What next', background: '#f8fafc', panelBg: '#ffffff', accentColor: '#0f766e', padding: '24' })
+          ]
+        },
+        portfolio: {
+          page: {
+            width: 1080,
+            height: 1350,
+            theme: 'dark',
+            backgroundMode: 'gradient',
+            background: '#020617',
+            gradientFrom: '#0f172a',
+            gradientTo: '#134e4a',
+            gradientAngle: 155
+          },
+          items: [
+            makeItem('hero', { x: 80, y: 80, width: 700, height: 310, z: 1 }, { eyebrow: 'Portfolio', title: 'Selected work and outcomes', body: 'A visual one-page portfolio with proof points, profile context, and project cards.', background: '#0f172a', textColor: '#ffffff', accentColor: '#5eead4', padding: '42' }),
+            makeItem('profileCard', { x: 790, y: 100, width: 230, height: 290, z: 2 }, { name: 'Your Name', role: 'Designer / Builder', background: '#ffffff', accentColor: '#0f766e' }),
+            makeItem('image', { x: 80, y: 450, width: 440, height: 300, z: 3 }, { caption: 'Project snapshot', padding: '16' }),
+            makeItem('card', { x: 560, y: 450, width: 360, height: 250, z: 4 }, { kicker: 'Case study', title: 'Client proposal system', background: '#ffffff', accentColor: '#0f766e' }),
+            makeItem('statCard', { x: 80, y: 820, width: 260, height: 190, z: 5 }, { label: 'Impact', value: '42%', background: '#ecfeff', accentColor: '#0f766e' }),
+            makeItem('cta', { x: 380, y: 820, width: 540, height: 230, z: 6 }, { title: 'Let’s build the next one', background: '#ffffff', textColor: '#0f172a', buttonBg: '#0f766e', buttonTextColor: '#ffffff' })
+          ]
+        },
+        event: {
+          page: {
+            width: 1080,
+            height: 1350,
+            theme: 'dark',
+            backgroundMode: 'glass',
+            background: '#111827',
+            gradientFrom: '#be123c',
+            gradientTo: '#f59e0b',
+            gradientAngle: 145,
+            glassTint: '#111827',
+            glassOpacity: 52
+          },
+          items: [
+            makeItem('hero', { x: 90, y: 90, width: 760, height: 360, z: 1 }, { eyebrow: 'Live workshop', title: 'Design better pages in one afternoon', body: 'A bold event page with date, offer, agenda, and registration action.', background: '#111827', textColor: '#ffffff', accentColor: '#fbbf24', padding: '48' }),
+            makeItem('statCard', { x: 90, y: 520, width: 260, height: 190, z: 2 }, { label: 'Date', value: 'June 18', body: 'Doors open at 8:30 AM.', background: '#ffffff', accentColor: '#be123c' }),
+            makeItem('list', { x: 390, y: 520, width: 520, height: 260, z: 3 }, { title: 'Agenda', items: 'Story structure\\nVisual hierarchy\\nExport-ready delivery', background: '#ffffff', accentColor: '#be123c' }),
+            makeItem('cta', { x: 90, y: 850, width: 820, height: 260, z: 4 }, { title: 'Reserve your seat', body: 'Use this section for registration, sponsor links, or event details.', background: '#ffffff', textColor: '#111827', buttonBg: '#be123c', buttonTextColor: '#ffffff' })
+          ]
+        }
+      };
+    }
+
+    function escapeHtml(value = '') {
+      return String(value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    function escapeAttr(value = '') {
+      return escapeHtml(value).replace(/`/g, '&#096;');
+    }
+
+    function nl2br(value = '') {
+      return escapeHtml(value).replace(/\n/g, '<br>');
+    }
+
+    function styleVars(props) {
+      return `background:${props.background || '#ffffff'};color:${props.textColor || '#111827'};padding:${Number(props.padding || 32)}px 28px;text-align:${props.align || 'left'};width:100%;height:100%;`;
+    }
+
+    function layoutStyle(item) {
+      const layout = item.layout || defaultLayout(item.type);
+      return `left:${Number(layout.x || 0)}px;top:${Number(layout.y || 0)}px;width:${Number(layout.width || 320)}px;height:${Number(layout.height || 220)}px;z-index:${Number(layout.z || 1)};`;
+    }
+
+    function hexToRgb(hex) {
+      const normalized = String(hex || '#ffffff').replace('#', '');
+      const value = normalized.length === 3
+        ? normalized.split('').map(char => char + char).join('')
+        : normalized.padEnd(6, 'f').slice(0, 6);
+      const number = parseInt(value, 16);
+      return {
+        r: (number >> 16) & 255,
+        g: (number >> 8) & 255,
+        b: number & 255
+      };
+    }
+
+    function rgbaFromHex(hex, opacity = 100) {
+      const rgb = hexToRgb(hex);
+      return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${Math.max(0, Math.min(100, Number(opacity))) / 100})`;
+    }
+
+    function pageBackgroundCss() {
+      const page = state.page;
+      if (page.backgroundMode === 'gradient') {
+        return `linear-gradient(${Number(page.gradientAngle || 135)}deg, ${page.gradientFrom}, ${page.gradientTo})`;
+      }
+      if (page.backgroundMode === 'glass') {
+        const tint = rgbaFromHex(page.glassTint, page.glassOpacity);
+        return `linear-gradient(${Number(page.gradientAngle || 135)}deg, ${rgbaFromHex(page.gradientFrom, 86)}, ${rgbaFromHex(page.gradientTo, 76)}), linear-gradient(${tint}, ${tint})`;
+      }
+      return page.background;
+    }
+
+    function pageBackdropCss() {
+      if (state.page.backgroundMode !== 'glass') return '';
+      return `backdrop-filter: blur(${Number(state.page.glassBlur || 18)}px); -webkit-backdrop-filter: blur(${Number(state.page.glassBlur || 18)}px);`;
+    }
+
+    function textAlignClass(align) {
+      if (align === 'center') return 'text-align:center;';
+      if (align === 'right') return 'text-align:right;';
+      return 'text-align:left;';
+    }
+
+    function renderComponentHtml(item, mode = 'editor') {
+      const p = item.props;
+      const editable = mode === 'editor' ? 'contenteditable="true" spellcheck="false"' : '';
+      const editAttr = (prop) => mode === 'editor' ? `data-edit="${prop}"` : '';
+      const itemStart = mode === 'editor'
+        ? `<section class="canvas-item" data-id="${item.id}" data-type="${item.type}" style="${layoutStyle(item)}${styleVars(p)}">`
+        : `<section class="export-section section-${item.type}" style="position:absolute;overflow:hidden;${layoutStyle(item)}${styleVars(p)}">`;
+      const actions = mode === 'editor'
+        ? `<div class="quick-actions">
+            <button type="button" data-action="duplicate" title="Duplicate"><i data-lucide="copy" class="h-3.5 w-3.5"></i></button>
+            <button type="button" data-action="delete" title="Delete"><i data-lucide="trash-2" class="h-3.5 w-3.5"></i></button>
+          </div><div class="resize-handle" data-resize="true" title="Resize"></div>`
+        : '';
+
+      let inner = '';
+      if (item.type === 'hero') {
+        inner = `
+          <div class="mx-auto max-w-3xl">
+            <div ${editable} ${editAttr('eyebrow')} style="font-size:13px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:${p.accentColor};margin-bottom:14px;">${escapeHtml(p.eyebrow)}</div>
+            <h1 ${editable} ${editAttr('title')} style="font-size:clamp(38px,7vw,68px);line-height:1.02;font-weight:800;margin:0 0 18px;">${escapeHtml(p.title)}</h1>
+            <p ${editable} ${editAttr('body')} style="font-size:20px;line-height:1.65;margin:0 0 28px;color:inherit;opacity:.82;">${escapeHtml(p.body)}</p>
+            <a href="${escapeAttr(p.href)}" style="display:inline-flex;align-items:center;justify-content:center;border-radius:10px;background:${p.accentColor};color:#fff;text-decoration:none;font-weight:800;padding:13px 18px;">${escapeHtml(p.buttonText)}</a>
+          </div>`;
+      }
+
+      if (item.type === 'heading') {
+        const tag = ['h1','h2','h3','h4','h5','h6'].includes(p.level) ? p.level : 'h2';
+        inner = `<div class="mx-auto max-w-3xl"><${tag} ${editable} ${editAttr('text')} style="font-size:${Number(p.size || 36)}px;line-height:1.15;font-weight:800;margin:0;">${escapeHtml(p.text)}</${tag}></div>`;
+      }
+
+      if (item.type === 'text') {
+        inner = `<div class="mx-auto max-w-3xl"><p ${editable} ${editAttr('text')} style="font-size:${Number(p.size || 18)}px;line-height:${p.lineHeight || '1.7'};margin:0;white-space:pre-wrap;">${escapeHtml(p.text)}</p></div>`;
+      }
+
+      if (item.type === 'quote') {
+        inner = `
+          <blockquote class="mx-auto max-w-3xl" style="margin:0;border-left:5px solid ${p.accentColor};padding:6px 0 6px 24px;">
+            <p ${editable} ${editAttr('quote')} style="font-size:30px;line-height:1.35;font-weight:700;margin:0 0 14px;">${escapeHtml(p.quote)}</p>
+            <cite ${editable} ${editAttr('cite')} style="font-size:14px;font-style:normal;opacity:.65;">${escapeHtml(p.cite)}</cite>
+          </blockquote>`;
+      }
+
+      if (item.type === 'list') {
+        const items = String(p.items || '').split('\n').filter(Boolean).map(entry => `<li>${escapeHtml(entry)}</li>`).join('');
+        inner = `
+          <div class="mx-auto max-w-3xl">
+            <h2 ${editable} ${editAttr('title')} style="font-size:28px;line-height:1.2;font-weight:800;margin:0 0 18px;">${escapeHtml(p.title)}</h2>
+            <ul style="display:grid;gap:12px;margin:0;padding-left:24px;font-size:18px;line-height:1.55;marker-color:${p.accentColor};">${items}</ul>
+          </div>`;
+      }
+
+      if (item.type === 'image') {
+        inner = `
+          <figure class="mx-auto max-w-4xl" style="margin:0;">
+            <img src="${escapeAttr(p.src)}" alt="${escapeAttr(p.alt)}" style="display:block;width:100%;height:auto;border-radius:${Number(p.radius || 12)}px;object-fit:cover;">
+            <figcaption ${editable} ${editAttr('caption')} style="font-size:13px;color:#64748b;margin-top:10px;text-align:center;">${escapeHtml(p.caption)}</figcaption>
+          </figure>`;
+      }
+
+      if (item.type === 'video') {
+        inner = `
+          <div class="mx-auto max-w-4xl">
+            <div style="position:relative;width:100%;aspect-ratio:16/9;background:#0f172a;border-radius:12px;overflow:hidden;">
+              <iframe src="${escapeAttr(toEmbedUrl(p.url))}" title="${escapeAttr(p.title)}" allowfullscreen style="position:absolute;inset:0;width:100%;height:100%;border:0;"></iframe>
+            </div>
+          </div>`;
+      }
+
+      if (item.type === 'button') {
+        inner = `<div class="mx-auto max-w-3xl" style="${textAlignClass(p.align)}"><a href="${escapeAttr(p.href)}" style="display:inline-flex;align-items:center;justify-content:center;border-radius:10px;background:${p.buttonBg};color:${p.buttonText};text-decoration:none;font-weight:800;padding:12px 18px;">${escapeHtml(p.text)}</a></div>`;
+      }
+
+      if (item.type === 'cta') {
+        inner = `
+          <div class="mx-auto max-w-3xl">
+            <h2 ${editable} ${editAttr('title')} style="font-size:38px;line-height:1.12;font-weight:800;margin:0 0 12px;">${escapeHtml(p.title)}</h2>
+            <p ${editable} ${editAttr('body')} style="font-size:18px;line-height:1.65;margin:0 0 24px;opacity:.82;">${escapeHtml(p.body)}</p>
+            <a href="${escapeAttr(p.href)}" style="display:inline-flex;align-items:center;justify-content:center;border-radius:10px;background:${p.buttonBg};color:${p.buttonTextColor};text-decoration:none;font-weight:800;padding:12px 18px;">${escapeHtml(p.buttonText)}</a>
+          </div>`;
+      }
+
+      if (item.type === 'divider') {
+        inner = `<div class="mx-auto max-w-4xl"><hr style="border:0;border-top:1px solid ${p.lineColor};margin:0;"></div>`;
+      }
+
+      if (item.type === 'container') {
+        inner = `
+          <div class="mx-auto max-w-3xl" style="border:1px solid #e2e8f0;border-radius:12px;background:${p.panelBg};padding:28px;border-top:5px solid ${p.accentColor};">
+            <h2 ${editable} ${editAttr('title')} style="font-size:26px;line-height:1.2;font-weight:800;margin:0 0 10px;">${escapeHtml(p.title)}</h2>
+            <p ${editable} ${editAttr('body')} style="font-size:17px;line-height:1.65;margin:0;opacity:.78;">${escapeHtml(p.body)}</p>
+          </div>`;
+      }
+
+      if (item.type === 'twoColumn') {
+        inner = `
+          <div class="mx-auto max-w-4xl" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:18px;">
+            <article style="background:${p.panelBg};border-radius:12px;padding:24px;border:1px solid #e2e8f0;">
+              <h3 ${editable} ${editAttr('titleLeft')} style="font-size:22px;line-height:1.2;font-weight:800;margin:0 0 10px;color:${p.accentColor};">${escapeHtml(p.titleLeft)}</h3>
+              <p ${editable} ${editAttr('bodyLeft')} style="font-size:16px;line-height:1.65;margin:0;color:#334155;">${escapeHtml(p.bodyLeft)}</p>
+            </article>
+            <article style="background:${p.panelBg};border-radius:12px;padding:24px;border:1px solid #e2e8f0;">
+              <h3 ${editable} ${editAttr('titleRight')} style="font-size:22px;line-height:1.2;font-weight:800;margin:0 0 10px;color:${p.accentColor};">${escapeHtml(p.titleRight)}</h3>
+              <p ${editable} ${editAttr('bodyRight')} style="font-size:16px;line-height:1.65;margin:0;color:#334155;">${escapeHtml(p.bodyRight)}</p>
+            </article>
+          </div>`;
+      }
+
+      if (item.type === 'threeColumn') {
+        inner = `
+          <div class="mx-auto max-w-5xl" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:16px;">
+            ${[1,2,3].map((n) => {
+              const keys = n === 1 ? ['titleOne','bodyOne'] : n === 2 ? ['titleTwo','bodyTwo'] : ['titleThree','bodyThree'];
+              return `<article style="background:${p.panelBg};border-radius:12px;padding:22px;border:1px solid #e2e8f0;">
+                <div style="width:34px;height:34px;border-radius:999px;background:${p.accentColor};color:#fff;display:grid;place-items:center;font-weight:800;margin-bottom:14px;">${n}</div>
+                <h3 ${editable} ${editAttr(keys[0])} style="font-size:20px;line-height:1.2;font-weight:800;margin:0 0 8px;">${escapeHtml(p[keys[0]])}</h3>
+                <p ${editable} ${editAttr(keys[1])} style="font-size:15px;line-height:1.6;margin:0;color:#334155;">${escapeHtml(p[keys[1]])}</p>
+              </article>`;
+            }).join('')}
+          </div>`;
+      }
+
+      if (item.type === 'chart') {
+        const chartId = `chart_${item.id}`;
+        inner = `
+          <div class="mx-auto max-w-4xl">
+            <h2 ${editable} ${editAttr('title')} style="font-size:28px;line-height:1.2;font-weight:800;margin:0 0 20px;">${escapeHtml(p.title)}</h2>
+            <div style="height:310px;border:1px solid #e2e8f0;border-radius:12px;padding:18px;background:#fff;">
+              <canvas id="${chartId}" data-chart-labels="${escapeAttr(p.labels)}" data-chart-values="${escapeAttr(p.values)}" data-chart-color="${escapeAttr(p.chartColor)}"></canvas>
+            </div>
+          </div>`;
+      }
+
+      if (item.type === 'card') {
+        inner = `
+          <article style="height:100%;display:flex;flex-direction:column;justify-content:space-between;border:1px solid rgba(148,163,184,.35);border-radius:16px;">
+            <div>
+              <div ${editable} ${editAttr('kicker')} style="display:inline-flex;border-radius:999px;background:${p.accentColor};color:#fff;padding:6px 10px;font-size:12px;font-weight:800;margin-bottom:18px;">${escapeHtml(p.kicker)}</div>
+              <h3 ${editable} ${editAttr('title')} style="font-size:25px;line-height:1.12;font-weight:800;margin:0 0 10px;">${escapeHtml(p.title)}</h3>
+              <p ${editable} ${editAttr('body')} style="font-size:15px;line-height:1.6;margin:0;opacity:.76;">${escapeHtml(p.body)}</p>
+            </div>
+          </article>`;
+      }
+
+      if (item.type === 'profileCard') {
+        inner = `
+          <article style="height:100%;display:flex;flex-direction:column;align-items:flex-start;border:1px solid rgba(148,163,184,.35);border-radius:16px;">
+            <img src="${escapeAttr(p.image)}" alt="${escapeAttr(p.name)}" style="width:76px;height:76px;border-radius:999px;object-fit:cover;margin-bottom:18px;border:4px solid ${p.accentColor};">
+            <h3 ${editable} ${editAttr('name')} style="font-size:24px;line-height:1.15;font-weight:800;margin:0 0 4px;">${escapeHtml(p.name)}</h3>
+            <div ${editable} ${editAttr('role')} style="font-size:13px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:${p.accentColor};margin-bottom:14px;">${escapeHtml(p.role)}</div>
+            <p ${editable} ${editAttr('bio')} style="font-size:15px;line-height:1.6;margin:0;opacity:.76;">${escapeHtml(p.bio)}</p>
+          </article>`;
+      }
+
+      if (item.type === 'statCard') {
+        inner = `
+          <article style="height:100%;display:flex;flex-direction:column;justify-content:center;border:1px solid rgba(148,163,184,.35);border-radius:16px;">
+            <div ${editable} ${editAttr('label')} style="font-size:13px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:${p.accentColor};margin-bottom:8px;">${escapeHtml(p.label)}</div>
+            <div ${editable} ${editAttr('value')} style="font-size:52px;line-height:1;font-weight:800;margin-bottom:12px;">${escapeHtml(p.value)}</div>
+            <p ${editable} ${editAttr('body')} style="font-size:15px;line-height:1.55;margin:0;opacity:.76;">${escapeHtml(p.body)}</p>
+          </article>`;
+      }
+
+      if (item.type === 'priceCard') {
+        inner = `
+          <article style="height:100%;display:flex;flex-direction:column;justify-content:space-between;border:1px solid rgba(148,163,184,.35);border-radius:16px;">
+            <div>
+              <h3 ${editable} ${editAttr('title')} style="font-size:22px;line-height:1.15;font-weight:800;margin:0 0 12px;color:${p.accentColor};">${escapeHtml(p.title)}</h3>
+              <div ${editable} ${editAttr('price')} style="font-size:42px;line-height:1;font-weight:800;margin-bottom:16px;">${escapeHtml(p.price)}</div>
+              <p ${editable} ${editAttr('body')} style="font-size:15px;line-height:1.6;margin:0;opacity:.78;">${escapeHtml(p.body)}</p>
+            </div>
+            <a href="${escapeAttr(p.href)}" style="margin-top:18px;display:inline-flex;align-items:center;justify-content:center;border-radius:10px;background:${p.accentColor};color:#fff;text-decoration:none;font-weight:800;padding:12px 16px;">${escapeHtml(p.buttonText)}</a>
+          </article>`;
+      }
+
+      return `${itemStart}${actions}${inner}</section>`;
+    }
+
+    function toEmbedUrl(url) {
+      const raw = String(url || '').trim();
+      if (!raw) return '';
+      try {
+        const parsed = new URL(raw);
+        if (parsed.hostname.includes('youtube.com')) {
+          const id = parsed.searchParams.get('v');
+          return id ? `https://www.youtube.com/embed/${id}` : raw;
+        }
+        if (parsed.hostname.includes('youtu.be')) {
+          return `https://www.youtube.com/embed/${parsed.pathname.replace('/', '')}`;
+        }
+        if (parsed.hostname.includes('vimeo.com')) {
+          return `https://player.vimeo.com/video/${parsed.pathname.split('/').filter(Boolean).pop()}`;
+        }
+        return raw;
+      } catch (error) {
+        return raw;
+      }
+    }
+
+    function renderLibrary() {
+      const library = document.getElementById('componentLibrary');
+      const categories = {};
+      Object.entries(componentMeta).forEach(([type, meta]) => {
+        categories[meta.category] ||= [];
+        categories[meta.category].push({ type, ...meta });
+      });
+
+      library.innerHTML = Object.entries(categories).map(([category, items]) => `
+        <section>
+          <h3 class="mb-2 text-[11px] font-bold uppercase tracking-wide text-slate-500">${category}</h3>
+          <div class="grid gap-2">
+            ${items.map(item => `
+              <button type="button" draggable="true" data-library-type="${item.type}" class="component-tile w-full rounded-lg border border-slate-200 bg-white p-3 text-left">
+                <span class="flex items-center gap-3">
+                  <span class="h-9 w-9 rounded-lg bg-slate-100 text-slate-700 grid place-items-center"><i data-lucide="${item.icon}" class="h-4 w-4"></i></span>
+                  <span>
+                    <span class="block text-sm font-semibold text-slate-900">${item.name}</span>
+                    <span class="block text-xs text-slate-500">Drag to canvas</span>
+                  </span>
+                </span>
+              </button>
+            `).join('')}
+          </div>
+        </section>
+      `).join('');
+
+      library.querySelectorAll('[data-library-type]').forEach(tile => {
+        tile.addEventListener('dragstart', (event) => {
+          state.draggedType = tile.dataset.libraryType;
+          event.dataTransfer.setData('text/plain', tile.dataset.libraryType);
+          event.dataTransfer.effectAllowed = 'copy';
+        });
+      });
+      refreshIcons();
+    }
+
+    function renderCanvas() {
+      ensureLayouts();
+      canvas.style.width = `${state.page.width}px`;
+      canvas.style.height = `${state.page.height}px`;
+      canvas.style.minHeight = `${state.page.height}px`;
+      canvas.style.background = '';
+      canvas.style.backgroundColor = state.page.background;
+      const artboardBackground = pageBackgroundCss();
+      const backgroundLayer = state.page.backgroundMode === 'solid' ? '' : `, ${artboardBackground}`;
+      canvas.style.backgroundImage = state.page.showGrid
+        ? `linear-gradient(to right, rgba(37, 99, 235, 0.11) 1px, transparent 1px), linear-gradient(to bottom, rgba(37, 99, 235, 0.11) 1px, transparent 1px)${backgroundLayer}`
+        : (state.page.backgroundMode === 'solid' ? 'none' : artboardBackground);
+      canvas.style.backdropFilter = state.page.backgroundMode === 'glass' ? `blur(${Number(state.page.glassBlur || 18)}px)` : '';
+      canvas.style.webkitBackdropFilter = canvas.style.backdropFilter;
+      canvas.classList.toggle('glass-page', state.page.backgroundMode === 'glass');
+      canvas.classList.remove('snap-grid');
+      canvas.style.backgroundSize = state.page.showGrid
+        ? `${state.page.snap}px ${state.page.snap}px, ${state.page.snap}px ${state.page.snap}px${state.page.backgroundMode === 'solid' ? '' : ', auto'}`
+        : 'auto';
+      updateCanvasViewport();
+
+      if (!state.items.length) {
+        canvas.innerHTML = `
+          <div class="grid h-full place-items-center px-8 text-center">
+            <div>
+              <div class="mx-auto mb-4 h-14 w-14 rounded-xl bg-slate-100 text-slate-500 grid place-items-center"><i data-lucide="plus" class="h-7 w-7"></i></div>
+              <h2 class="text-xl font-bold text-slate-900">Drop components here</h2>
+              <p class="mt-2 max-w-md text-sm leading-6 text-slate-500">Drop text, cards, media, layouts, buttons, and charts anywhere on the artboard to create a complete standalone page.</p>
+            </div>
+          </div>`;
+      } else {
+        canvas.innerHTML = state.items.map(item => renderComponentHtml(item, 'editor')).join('');
+      }
+
+      canvas.querySelectorAll('.canvas-item').forEach(itemEl => {
+        if (itemEl.dataset.id === state.selectedId) itemEl.classList.add('selected');
+        itemEl.addEventListener('click', (event) => {
+          const action = event.target.closest('[data-action]');
+          if (action) return;
+          selectItem(itemEl.dataset.id);
+        });
+      });
+
+      canvas.querySelectorAll('[contenteditable="true"]').forEach(editable => {
+        editable.addEventListener('input', (event) => {
+          const section = event.target.closest('.canvas-item');
+          const item = state.items.find(entry => entry.id === section.dataset.id);
+          if (item) {
+            item.props[event.target.dataset.edit] = event.target.innerText;
+            renderProperties();
+          }
+        });
+        editable.addEventListener('click', event => event.stopPropagation());
+        editable.addEventListener('blur', renderCanvas);
+      });
+
+      canvas.querySelectorAll('[data-action="duplicate"]').forEach(btn => {
+        btn.addEventListener('click', (event) => {
+          event.stopPropagation();
+          duplicateItem(event.target.closest('.canvas-item').dataset.id);
+        });
+      });
+
+      canvas.querySelectorAll('[data-action="delete"]').forEach(btn => {
+        btn.addEventListener('click', (event) => {
+          event.stopPropagation();
+          deleteItem(event.target.closest('.canvas-item').dataset.id);
+        });
+      });
+
+      bindCanvasTransforms();
+      initCharts(canvas);
+      refreshIcons();
+    }
+
+    function ensureLayouts() {
+      state.items.forEach((item, index) => {
+        item.layout ||= defaultLayout(item.type);
+        item.layout.z ||= index + 1;
+        if (index < 4 && item.layout.x === 48 && item.layout.y === 48) {
+          item.layout.x = 48 + index * 28;
+          item.layout.y = 48 + index * 42;
+        }
+      });
+    }
+
+    function updateCanvasViewport() {
+      const scroll = document.getElementById('canvasScroll');
+      const stage = document.getElementById('canvasStage');
+      if (!scroll || !stage) return;
+      stage.classList.toggle('wide', state.page.width + 128 > scroll.clientWidth);
+    }
+
+    function selectItem(id) {
+      state.selectedId = id;
+      bringForward(id);
+      renderCanvas();
+      renderProperties();
+    }
+
+    function bringForward(id) {
+      const item = state.items.find(entry => entry.id === id);
+      if (!item) return;
+      const maxZ = Math.max(1, ...state.items.map(entry => Number(entry.layout?.z || 1)));
+      item.layout ||= defaultLayout(item.type);
+      item.layout.z = maxZ + 1;
+    }
+
+    function snapValue(value) {
+      const snap = Math.max(1, Number(state.page.snap || 1));
+      return Math.round(value / snap) * snap;
+    }
+
+    function clamp(value, min, max) {
+      return Math.min(max, Math.max(min, value));
+    }
+
+    function bindCanvasTransforms() {
+      canvas.querySelectorAll('.canvas-item').forEach(itemEl => {
+        itemEl.addEventListener('pointerdown', (event) => {
+          if (event.button !== 0 || event.target.closest('[contenteditable="true"], a, button')) return;
+          const item = state.items.find(entry => entry.id === itemEl.dataset.id);
+          if (!item) return;
+          state.selectedId = item.id;
+          bringForward(item.id);
+          canvas.querySelectorAll('.canvas-item').forEach(el => el.classList.toggle('selected', el.dataset.id === item.id));
+          renderProperties();
+          const resizing = Boolean(event.target.closest('[data-resize]'));
+          const start = {
+            pointerX: event.clientX,
+            pointerY: event.clientY,
+            x: item.layout.x,
+            y: item.layout.y,
+            width: item.layout.width,
+            height: item.layout.height
+          };
+          itemEl.classList.add('dragging');
+          itemEl.setPointerCapture(event.pointerId);
+
+          const onMove = (moveEvent) => {
+            const dx = moveEvent.clientX - start.pointerX;
+            const dy = moveEvent.clientY - start.pointerY;
+            if (resizing) {
+              item.layout.width = clamp(snapValue(start.width + dx), 80, state.page.width - item.layout.x);
+              item.layout.height = clamp(snapValue(start.height + dy), 50, state.page.height - item.layout.y);
+            } else {
+              item.layout.x = clamp(snapValue(start.x + dx), 0, state.page.width - item.layout.width);
+              item.layout.y = clamp(snapValue(start.y + dy), 0, state.page.height - item.layout.height);
+            }
+            itemEl.style.cssText = `${layoutStyle(item)}${styleVars(item.props)}`;
+          };
+
+          const onUp = () => {
+            itemEl.classList.remove('dragging');
+            itemEl.removeEventListener('pointermove', onMove);
+            itemEl.removeEventListener('pointerup', onUp);
+            itemEl.removeEventListener('pointercancel', onUp);
+            renderProperties();
+          };
+
+          itemEl.addEventListener('pointermove', onMove);
+          itemEl.addEventListener('pointerup', onUp);
+          itemEl.addEventListener('pointercancel', onUp);
+        });
+      });
+    }
+
+    function duplicateItem(id) {
+      const index = state.items.findIndex(item => item.id === id);
+      if (index < 0) return;
+      const copy = structuredClone(state.items[index]);
+      copy.id = uid();
+      copy.layout.x = clamp(snapValue(copy.layout.x + state.page.snap * 2), 0, state.page.width - copy.layout.width);
+      copy.layout.y = clamp(snapValue(copy.layout.y + state.page.snap * 2), 0, state.page.height - copy.layout.height);
+      copy.layout.z = Math.max(1, ...state.items.map(entry => Number(entry.layout?.z || 1))) + 1;
+      state.items.splice(index + 1, 0, copy);
+      state.selectedId = copy.id;
+      renderAll();
+      showToast('Block duplicated');
+    }
+
+    function deleteItem(id) {
+      const index = state.items.findIndex(item => item.id === id);
+      if (index < 0) return;
+      state.items.splice(index, 1);
+      if (state.selectedId === id) state.selectedId = null;
+      renderAll();
+      showToast('Block deleted');
+    }
+
+    function renderProperties() {
+      const item = state.items.find(entry => entry.id === state.selectedId);
+      deselectBtn.classList.toggle('hidden', !item);
+
+      if (!item) {
+        selectedLabel.textContent = 'No block selected';
+        propertyForm.innerHTML = buildPageForm() + `
+          <div class="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 text-sm leading-6 text-slate-500">
+            Select a block on the canvas to edit its content, colors, links, position, and size.
+          </div>`;
+        bindPageForm();
+        refreshIcons();
+        return;
+      }
+
+      selectedLabel.textContent = componentMeta[item.type].name;
+      propertyForm.innerHTML = buildPageForm() + buildPropertyForm(item);
+      bindPageForm();
+      propertyForm.querySelectorAll('[data-prop]').forEach(input => {
+        input.addEventListener('input', (event) => {
+          const prop = event.target.dataset.prop;
+          item.props[prop] = event.target.value;
+          renderCanvas();
+        });
+      });
+      propertyForm.querySelectorAll('[data-layout]').forEach(input => {
+        input.addEventListener('input', (event) => {
+          item.layout[event.target.dataset.layout] = Number(event.target.value) || 0;
+          renderCanvas();
+        });
+      });
+    }
+
+    function buildPageForm() {
+      const page = state.page;
+      return `
+        <section class="rounded-lg border border-slate-200 bg-slate-50 p-3">
+          <div class="mb-3 flex items-center justify-between">
+            <h3 class="text-xs font-bold uppercase tracking-wide text-slate-500">Page</h3>
+            <label class="flex items-center gap-2 text-xs font-semibold text-slate-600">
+              <input type="checkbox" data-page="showGrid" ${page.showGrid ? 'checked' : ''}>
+              Grid
+            </label>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            ${miniField('Width', `<input class="property-input" type="number" min="240" max="2400" data-page="width" value="${page.width}">`)}
+            ${miniField('Height', `<input class="property-input" type="number" min="240" max="2400" data-page="height" value="${page.height}">`)}
+            ${miniField('Snap', `<input class="property-input" type="number" min="1" max="80" data-page="snap" value="${page.snap}">`)}
+            ${miniField('Theme', `<select class="property-select" data-page="theme"><option value="light" ${page.theme === 'light' ? 'selected' : ''}>Light</option><option value="dark" ${page.theme === 'dark' ? 'selected' : ''}>Dark</option></select>`)}
+          </div>
+          <div class="mt-2">${miniField('Starter Template', `<select class="property-select" data-template-picker><option value="">Choose a template</option><option value="executive">Executive Brief</option><option value="pitch">Startup Pitch</option><option value="report">Data Report</option><option value="portfolio">Portfolio</option><option value="event">Event Promo</option></select>`)}</div>
+          <div class="mt-2">${miniField('Background Style', `<select class="property-select" data-page="backgroundMode"><option value="solid" ${page.backgroundMode === 'solid' ? 'selected' : ''}>Solid</option><option value="gradient" ${page.backgroundMode === 'gradient' ? 'selected' : ''}>Gradient</option><option value="glass" ${page.backgroundMode === 'glass' ? 'selected' : ''}>Glass morphic</option></select>`)}</div>
+          <div class="mt-2 grid grid-cols-2 gap-2">
+            ${miniField('Solid', `<input class="property-input" type="color" data-page="background" value="${page.background}">`)}
+            ${miniField('Angle', `<input class="property-input" type="number" min="0" max="360" data-page="gradientAngle" value="${page.gradientAngle}">`)}
+            ${miniField('From', `<input class="property-input" type="color" data-page="gradientFrom" value="${page.gradientFrom}">`)}
+            ${miniField('To', `<input class="property-input" type="color" data-page="gradientTo" value="${page.gradientTo}">`)}
+            ${miniField('Glass Tint', `<input class="property-input" type="color" data-page="glassTint" value="${page.glassTint}">`)}
+            ${miniField('Opacity', `<input class="property-input" type="number" min="0" max="100" data-page="glassOpacity" value="${page.glassOpacity}">`)}
+          </div>
+        </section>`;
+    }
+
+    function bindPageForm() {
+      propertyForm.querySelectorAll('[data-page]').forEach(input => {
+        input.addEventListener('input', (event) => {
+          const key = event.target.dataset.page;
+          if (key === 'showGrid') {
+            state.page.showGrid = event.target.checked;
+          } else if (['width', 'height', 'snap', 'gradientAngle', 'glassOpacity', 'glassBlur'].includes(key)) {
+            state.page[key] = Math.max(1, Number(event.target.value) || state.page[key]);
+          } else {
+            state.page[key] = event.target.value;
+            if (key === 'theme') applyTheme(event.target.value);
+          }
+          syncTopControls();
+          renderCanvas();
+        });
+      });
+      propertyForm.querySelectorAll('[data-template-picker]').forEach(input => {
+        input.addEventListener('input', (event) => {
+          if (event.target.value) applyTemplate(event.target.value);
+          event.target.value = '';
+        });
+      });
+    }
+
+    function miniField(label, control) {
+      return `<label class="block"><span class="mb-1 block text-[10px] font-bold uppercase tracking-wide text-slate-500">${label}</span>${control}</label>`;
+    }
+
+    function buildPropertyForm(item) {
+      const p = item.props;
+      const fields = [];
+      const addText = (prop, label, placeholder = '') => fields.push(field(label, `<input class="property-input" data-prop="${prop}" value="${escapeAttr(p[prop] || '')}" placeholder="${escapeAttr(placeholder)}">`));
+      const addArea = (prop, label, placeholder = '') => fields.push(field(label, `<textarea class="property-textarea" data-prop="${prop}" placeholder="${escapeAttr(placeholder)}">${escapeHtml(p[prop] || '')}</textarea>`));
+      const addColor = (prop, label) => fields.push(field(label, `<input class="property-input" type="color" data-prop="${prop}" value="${escapeAttr(p[prop] || '#ffffff')}">`));
+      const addNumber = (prop, label, min, max) => fields.push(field(label, `<input class="property-input" type="number" min="${min}" max="${max}" data-prop="${prop}" value="${escapeAttr(p[prop] || '')}">`));
+      const addSelect = (prop, label, options) => fields.push(field(label, `<select class="property-select" data-prop="${prop}">${options.map(option => `<option value="${option}" ${p[prop] === option ? 'selected' : ''}>${option}</option>`).join('')}</select>`));
+
+      fields.push(`
+        <section class="rounded-lg border border-slate-200 bg-white p-3">
+          <h3 class="mb-3 text-xs font-bold uppercase tracking-wide text-slate-500">Placement</h3>
+          <div class="grid grid-cols-2 gap-2">
+            ${miniField('X', `<input class="property-input" type="number" data-layout="x" value="${Number(item.layout.x || 0)}">`)}
+            ${miniField('Y', `<input class="property-input" type="number" data-layout="y" value="${Number(item.layout.y || 0)}">`)}
+            ${miniField('Width', `<input class="property-input" type="number" min="40" data-layout="width" value="${Number(item.layout.width || 320)}">`)}
+            ${miniField('Height', `<input class="property-input" type="number" min="40" data-layout="height" value="${Number(item.layout.height || 220)}">`)}
+          </div>
+        </section>
+      `);
+
+      addColor('background', 'Section background');
+      if ('textColor' in p) addColor('textColor', 'Text color');
+      addNumber('padding', 'Vertical padding', 8, 120);
+      if ('align' in p) addSelect('align', 'Alignment', ['left', 'center', 'right']);
+
+      if (item.type === 'hero') {
+        addText('eyebrow', 'Eyebrow');
+        addText('title', 'Title');
+        addArea('body', 'Body');
+        addText('buttonText', 'Button text');
+        addText('href', 'Button link');
+        addColor('accentColor', 'Accent color');
+      }
+
+      if (item.type === 'heading') {
+        addSelect('level', 'Heading level', ['h1','h2','h3','h4','h5','h6']);
+        addText('text', 'Text');
+        addNumber('size', 'Font size', 16, 80);
+      }
+
+      if (item.type === 'text') {
+        addArea('text', 'Text');
+        addNumber('size', 'Font size', 12, 36);
+        addSelect('lineHeight', 'Line height', ['1.3', '1.5', '1.7', '1.9', '2']);
+      }
+
+      if (item.type === 'quote') {
+        addArea('quote', 'Quote');
+        addText('cite', 'Citation');
+        addColor('accentColor', 'Accent color');
+      }
+
+      if (item.type === 'list') {
+        addText('title', 'Title');
+        addArea('items', 'List items', 'One item per line');
+        addColor('accentColor', 'Accent color');
+      }
+
+      if (item.type === 'image') {
+        addText('src', 'Image URL or relative path');
+        addText('alt', 'Alt text');
+        addText('caption', 'Caption');
+        addNumber('radius', 'Corner radius', 0, 32);
+      }
+
+      if (item.type === 'video') {
+        addText('url', 'YouTube, Vimeo, or embed URL');
+        addText('title', 'Video title');
+      }
+
+      if (item.type === 'button') {
+        addText('text', 'Button text');
+        addText('href', 'Link URL, mailto:, or file path');
+        addColor('buttonBg', 'Button background');
+        addColor('buttonText', 'Button text color');
+      }
+
+      if (item.type === 'cta') {
+        addText('title', 'Title');
+        addArea('body', 'Body');
+        addText('buttonText', 'Button text');
+        addText('href', 'Button link');
+        addColor('buttonBg', 'Button background');
+        addColor('buttonTextColor', 'Button text color');
+      }
+
+      if (item.type === 'divider') {
+        addColor('lineColor', 'Line color');
+      }
+
+      if (item.type === 'container') {
+        addText('title', 'Title');
+        addArea('body', 'Body');
+        addColor('panelBg', 'Panel background');
+        addColor('accentColor', 'Accent color');
+      }
+
+      if (item.type === 'twoColumn') {
+        addText('titleLeft', 'Left title');
+        addArea('bodyLeft', 'Left body');
+        addText('titleRight', 'Right title');
+        addArea('bodyRight', 'Right body');
+        addColor('panelBg', 'Panel background');
+        addColor('accentColor', 'Accent color');
+      }
+
+      if (item.type === 'threeColumn') {
+        addText('titleOne', 'Column 1 title');
+        addArea('bodyOne', 'Column 1 body');
+        addText('titleTwo', 'Column 2 title');
+        addArea('bodyTwo', 'Column 2 body');
+        addText('titleThree', 'Column 3 title');
+        addArea('bodyThree', 'Column 3 body');
+        addColor('panelBg', 'Panel background');
+        addColor('accentColor', 'Accent color');
+      }
+
+      if (item.type === 'chart') {
+        addText('title', 'Chart title');
+        addText('labels', 'Labels, comma separated');
+        addText('values', 'Values, comma separated');
+        addColor('chartColor', 'Chart color');
+      }
+
+      if (item.type === 'card') {
+        addText('kicker', 'Kicker');
+        addText('title', 'Title');
+        addArea('body', 'Body');
+        addColor('accentColor', 'Accent color');
+      }
+
+      if (item.type === 'profileCard') {
+        addText('image', 'Image URL');
+        addText('name', 'Name');
+        addText('role', 'Role');
+        addArea('bio', 'Bio');
+        addColor('accentColor', 'Accent color');
+      }
+
+      if (item.type === 'statCard') {
+        addText('label', 'Label');
+        addText('value', 'Value');
+        addArea('body', 'Body');
+        addColor('accentColor', 'Accent color');
+      }
+
+      if (item.type === 'priceCard') {
+        addText('title', 'Title');
+        addText('price', 'Price');
+        addArea('body', 'Body');
+        addText('buttonText', 'Button text');
+        addText('href', 'Button link');
+        addColor('accentColor', 'Accent color');
+      }
+
+      fields.push(`
+        <div class="pt-3 grid grid-cols-2 gap-2">
+          <button type="button" id="duplicateSelected" class="h-10 rounded-lg border border-slate-300 bg-white text-sm font-semibold hover:bg-slate-50">Duplicate</button>
+          <button type="button" id="deleteSelected" class="h-10 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700">Delete</button>
+        </div>
+      `);
+
+      setTimeout(() => {
+        document.getElementById('duplicateSelected')?.addEventListener('click', () => duplicateItem(item.id));
+        document.getElementById('deleteSelected')?.addEventListener('click', () => deleteItem(item.id));
+      });
+
+      return fields.join('');
+    }
+
+    function field(label, control) {
+      return `<label class="block">
+        <span class="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-500">${label}</span>
+        ${control}
+      </label>`;
+    }
+
+    function initDragDrop() {
+      canvas.addEventListener('dragover', (event) => {
+        if (!state.draggedType) return;
+        event.preventDefault();
+        canvas.classList.add('drop-active');
+      });
+
+      canvas.addEventListener('dragleave', (event) => {
+        if (!canvas.contains(event.relatedTarget)) canvas.classList.remove('drop-active');
+      });
+
+      canvas.addEventListener('drop', (event) => {
+        event.preventDefault();
+        canvas.classList.remove('drop-active');
+        const type = event.dataTransfer.getData('text/plain') || state.draggedType;
+        if (!componentMeta[type]) return;
+        const item = createComponent(type);
+        const canvasRect = canvas.getBoundingClientRect();
+        item.layout.x = clamp(snapValue(event.clientX - canvasRect.left - item.layout.width / 2), 0, state.page.width - item.layout.width);
+        item.layout.y = clamp(snapValue(event.clientY - canvasRect.top - item.layout.height / 2), 0, state.page.height - item.layout.height);
+        item.layout.z = Math.max(1, ...state.items.map(entry => Number(entry.layout?.z || 1))) + 1;
+        state.items.push(item);
+        state.selectedId = item.id;
+        state.draggedType = null;
+        renderAll();
+        showToast(`${componentMeta[type].name} added`);
+      });
+    }
+
+    function initCharts(scope) {
+      scope.querySelectorAll('canvas[data-chart-labels]').forEach(canvasEl => {
+        const labels = canvasEl.dataset.chartLabels.split(',').map(item => item.trim()).filter(Boolean);
+        const values = canvasEl.dataset.chartValues.split(',').map(item => Number(item.trim()) || 0);
+        if (canvasEl.chartInstance) canvasEl.chartInstance.destroy();
+        canvasEl.chartInstance = new Chart(canvasEl, {
+          type: 'bar',
+          data: {
+            labels,
+            datasets: [{
+              label: 'Value',
+              data: values,
+              backgroundColor: canvasEl.dataset.chartColor || '#2563eb',
+              borderRadius: 8
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { display: false } },
+            scales: {
+              x: { grid: { display: false } },
+              y: { beginAtZero: true, grid: { color: '#e2e8f0' } }
+            }
+          }
+        });
+      });
+    }
+
+    function exportHtml() {
+      ensureLayouts();
+      const bodyHtml = state.items.map(item => renderComponentHtml(item, 'export')).join('\n');
+      const chartScript = state.items.some(item => item.type === 'chart') ? `
+    function initializeCharts() {
+      document.querySelectorAll('canvas[data-chart-labels]').forEach(function(canvas) {
+        var labels = canvas.dataset.chartLabels.split(',').map(function(item) { return item.trim(); }).filter(Boolean);
+        var values = canvas.dataset.chartValues.split(',').map(function(item) { return Number(item.trim()) || 0; });
+        new Chart(canvas, {
+          type: 'bar',
+          data: { labels: labels, datasets: [{ label: 'Value', data: values, backgroundColor: canvas.dataset.chartColor || '#2563eb', borderRadius: 8 }] },
+          options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { grid: { display: false } }, y: { beginAtZero: true, grid: { color: '#e2e8f0' } } } }
+        });
+      });
+    }
+    document.addEventListener('DOMContentLoaded', initializeCharts);` : '';
+
+      return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Exported Page</title>
+  <script src="https://cdn.tailwindcss.com"><\/script>
+  ${state.items.some(item => item.type === 'chart') ? '<script src="https://cdn.jsdelivr.net/npm/chart.js"><\/script>' : ''}
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: ${state.page.theme === 'dark' ? '#e5e7eb' : '#111827'}; background: ${state.page.theme === 'dark' ? '#020617' : '#f8fafc'}; display:grid; place-items:start center; padding: 32px; }
+    a { transition: opacity 140ms ease, transform 140ms ease; }
+    a:hover { opacity: .88; }
+    .export-page { position: relative; width: ${state.page.width}px; height: ${state.page.height}px; overflow: hidden; background: ${pageBackgroundCss()}; ${pageBackdropCss()} box-shadow: 0 18px 50px rgba(15,23,42,.14); ${state.page.backgroundMode === 'glass' ? 'border:1px solid rgba(255,255,255,.42);' : ''} }
+    .export-section { box-sizing: border-box; }
+    @media (max-width: 680px) {
+      body { padding: 0; }
+      .export-page { transform-origin: top left; width: ${state.page.width}px; height: ${state.page.height}px; }
+    }
+  </style>
+</head>
+<body>
+<main class="export-page">
+${bodyHtml}
+</main>
+  <script>
+${chartScript}
+  <\/script>
+</body>
+</html>`;
+    }
+
+    function downloadHtml() {
+      const html = exportHtml();
+      const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+      const link = document.createElement('a');
+      const requestedName = document.getElementById('fileName').value.trim() || 'index.html';
+      link.download = requestedName.endsWith('.html') ? requestedName : `${requestedName}.html`;
+      link.href = URL.createObjectURL(blob);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(link.href);
+      showToast('Standalone HTML exported');
+    }
+
+    function openPreview() {
+      previewFrame.srcdoc = exportHtml();
+      previewModal.classList.add('open');
+    }
+
+    function closePreview() {
+      previewModal.classList.remove('open');
+      previewFrame.srcdoc = '';
+    }
+
+    function clearCanvas() {
+      if (!state.items.length) return;
+      if (!confirm('Clear every block from the canvas?')) return;
+      state.items = [];
+      state.selectedId = null;
+      renderAll();
+      showToast('Canvas cleared');
+    }
+
+    function applyTheme(theme) {
+      state.page.theme = theme;
+      document.body.classList.toggle('dark-mode', theme === 'dark');
+      if (theme === 'dark' && state.page.background === '#ffffff') state.page.background = '#0f172a';
+      if (theme === 'light' && state.page.background === '#0f172a') state.page.background = '#ffffff';
+    }
+
+    function syncTopControls() {
+      const themeMode = document.getElementById('themeMode');
+      const snapSize = document.getElementById('snapSize');
+      const pagePreset = document.getElementById('pagePreset');
+      if (themeMode) themeMode.value = state.page.theme;
+      if (snapSize) snapSize.value = state.page.snap;
+      if (pagePreset) {
+        const preset = `${state.page.width}x${state.page.height}`;
+        pagePreset.value = [...pagePreset.options].some(option => option.value === preset) ? preset : 'custom';
+      }
+    }
+
+    function setPagePreset(value) {
+      if (value === 'custom') return;
+      const [width, height] = value.split('x').map(Number);
+      state.page.width = width;
+      state.page.height = height;
+      state.items.forEach(item => {
+        item.layout.x = clamp(item.layout.x, 0, Math.max(0, width - item.layout.width));
+        item.layout.y = clamp(item.layout.y, 0, Math.max(0, height - item.layout.height));
+      });
+      renderAll();
+    }
+
+    function applyTemplate(templateId) {
+      const template = templateDefinitions()[templateId];
+      if (!template) return;
+      state.page = { ...state.page, ...template.page };
+      state.items = template.items;
+      state.selectedId = null;
+      applyTheme(state.page.theme);
+      syncTopControls();
+      renderAll();
+      showToast('Template applied');
+    }
+
+    function showToast(message) {
+      toastEl.textContent = message;
+      toastEl.classList.add('show');
+      clearTimeout(showToast.timer);
+      showToast.timer = setTimeout(() => toastEl.classList.remove('show'), 1800);
+    }
+
+    function refreshIcons() {
+      if (window.lucide) window.lucide.createIcons();
+    }
+
+    function renderAll() {
+      renderCanvas();
+      renderProperties();
+    }
+
+    document.getElementById('exportBtn').addEventListener('click', downloadHtml);
+    document.getElementById('previewBtn').addEventListener('click', openPreview);
+    document.getElementById('closePreviewBtn').addEventListener('click', closePreview);
+    document.getElementById('clearBtn').addEventListener('click', clearCanvas);
+    document.getElementById('themeMode').addEventListener('input', (event) => {
+      applyTheme(event.target.value);
+      renderAll();
+    });
+    document.getElementById('pagePreset').addEventListener('input', (event) => setPagePreset(event.target.value));
+    document.getElementById('templateSelect').addEventListener('input', (event) => {
+      if (event.target.value) applyTemplate(event.target.value);
+      event.target.value = '';
+    });
+    document.getElementById('snapSize').addEventListener('input', (event) => {
+      state.page.snap = Math.max(1, Number(event.target.value) || 1);
+      renderCanvas();
+    });
+    deselectBtn.addEventListener('click', () => {
+      state.selectedId = null;
+      renderAll();
+    });
+    previewModal.addEventListener('click', (event) => {
+      if (event.target === previewModal) closePreview();
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        closePreview();
+        state.selectedId = null;
+        renderAll();
+      }
+    });
+    window.addEventListener('resize', updateCanvasViewport);
+
+    renderLibrary();
+    syncTopControls();
+    renderAll();
+    initDragDrop();
+  </script>
+</body>
+</html>
