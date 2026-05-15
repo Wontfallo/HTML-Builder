@@ -1,0 +1,1264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WebWeaver - Single File Builder</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root {
+            --canvas-bg: #e5e7eb; /* Darker outside canvas */
+            --builder-bg: #ffffff;
+            --primary-color: #3b82f6;
+            --sidebar-width: 300px;
+            --snap-size: 20px; /* Dynamic via JS */
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            margin: 0;
+            overflow: hidden;
+        }
+
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+        .app-container { display: flex; flex-direction: column; height: 100vh; }
+        .topbar { height: 60px; flex-shrink: 0; border-bottom: 1px solid #e2e8f0; z-index: 10; }
+        .main-workspace { display: flex; flex: 1; overflow: hidden; }
+        .sidebar { width: var(--sidebar-width); flex-shrink: 0; background: var(--builder-bg); border-right: 1px solid #e2e8f0; overflow-y: auto; display: flex; flex-direction: column; }
+        .sidebar-right { border-right: none; border-left: 1px solid #e2e8f0; }
+        
+        .canvas-container {
+            flex: 1;
+            background-color: var(--canvas-bg);
+            overflow: auto;
+            padding: 2rem;
+            position: relative;
+        }
+
+        /* Absolute Positioning Canvas Setup */
+        .canvas-area {
+            background-color: #ffffff;
+            /* Grid Pattern */
+            background-size: var(--snap-size) var(--snap-size);
+            background-image: 
+                linear-gradient(to right, rgba(0,0,0,0.05) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(0,0,0,0.05) 1px, transparent 1px);
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+            position: relative; /* Crucial for absolute children */
+            transform-origin: top left;
+            margin: 0 auto; /* Center in scroll view if smaller */
+        }
+
+        /* Draggable Item Styles in Sidebar */
+        .library-item {
+            padding: 0.75rem; margin-bottom: 0.5rem; background: #f8fafc; border: 1px solid #e2e8f0;
+            border-radius: 0.375rem; cursor: grab; display: flex; align-items: center; gap: 0.75rem; transition: all 0.2s;
+        }
+        .library-item:hover { border-color: var(--primary-color); background: #eff6ff; }
+        .library-item:active { cursor: grabbing; }
+
+        /* Component Styles on Canvas */
+        .canvas-component-wrapper {
+            position: absolute;
+            cursor: move;
+            user-select: none;
+            border: 2px solid transparent;
+            z-index: 1;
+        }
+
+        .canvas-component-wrapper.selected {
+            border-color: var(--primary-color);
+            /* Removed z-index override so you can see its true layer position */
+        }
+        
+        .canvas-component-wrapper:hover:not(.selected) {
+           border-color: #93c5fd;
+        }
+
+        /* Floating action menu */
+        .component-actions {
+            display: none; position: absolute; top: -30px; right: -2px;
+            background: var(--primary-color); color: white; border-radius: 4px;
+            padding: 2px; font-size: 12px; z-index: 20; box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            white-space: nowrap;
+        }
+        .canvas-component-wrapper.selected .component-actions { display: flex; gap: 2px; }
+        .action-btn { background: transparent; border: none; color: white; cursor: pointer; padding: 6px; border-radius: 3px; }
+        .action-btn:hover { background: rgba(255,255,255,0.2); }
+
+        /* Disable pointer events inside components while dragging to prevent issues */
+        .canvas-component-wrapper.is-dragging { z-index: 9999 !important; opacity: 0.8; }
+        .canvas-component-wrapper.is-dragging * { pointer-events: none !important; }
+
+        /* Component Inner Box to fill width/height */
+        .comp-inner { width: 100%; height: 100%; overflow: hidden; }
+
+        /* Properties Panel */
+        .property-group { margin-bottom: 1rem; padding: 0 1rem; }
+        .property-label { display: block; font-size: 0.875rem; font-weight: 600; color: #475569; margin-bottom: 0.25rem; }
+        .property-input { width: 100%; padding: 0.5rem; border: 1px solid #cbd5e1; border-radius: 0.375rem; font-size: 0.875rem; }
+        .property-input:focus { outline: none; border-color: var(--primary-color); }
+        
+        .modal-overlay {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5);
+            display: none; justify-content: center; align-items: center; z-index: 100;
+        }
+        .modal-overlay.active { display: flex; }
+        .modal-content { background: white; padding: 2rem; border-radius: 0.5rem; max-width: 500px; width: 90%; }
+        
+        /* Dark Mode Utility injected into canvas based on setting */
+        .canvas-area.theme-dark { color: #f8fafc; }
+    </style>
+</head>
+<body class="bg-gray-50 text-gray-800">
+
+    <div class="app-container">
+        
+        <!-- Top Navigation Bar -->
+        <header class="topbar bg-white flex items-center justify-between px-6 shadow-sm">
+            <div class="flex items-center gap-3">
+                <div class="w-8 h-8 bg-blue-600 rounded flex items-center justify-center text-white font-bold">
+                    W
+                </div>
+                <h1 class="text-xl font-bold text-gray-800 tracking-tight">WebWeaver</h1>
+            </div>
+            
+            <div class="flex items-center gap-3">
+                <button onclick="openTemplatesModal()" class="px-4 py-2 text-sm font-medium text-purple-600 bg-purple-50 hover:bg-purple-100 rounded transition-colors shadow-sm">
+                    <i class="fa-solid fa-layer-group mr-1"></i> Templates
+                </button>
+                <button onclick="clearCanvas()" class="px-4 py-2 text-sm font-medium text-gray-600 hover:text-red-600 hover:bg-red-50 rounded transition-colors">
+                    <i class="fa-solid fa-trash mr-1"></i> Clear
+                </button>
+                <button onclick="previewCanvas()" class="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 rounded transition-colors">
+                    <i class="fa-solid fa-eye mr-1"></i> Preview
+                </button>
+                <button onclick="exportHTML()" class="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded transition-colors shadow-sm">
+                    <i class="fa-solid fa-download mr-1"></i> Export HTML
+                </button>
+            </div>
+        </header>
+
+        <div class="main-workspace">
+            
+            <!-- Left Sidebar: Component Library -->
+            <aside class="sidebar">
+                <div class="p-4 border-b border-gray-200 bg-gray-50 sticky top-0 z-10">
+                    <h2 class="text-xs font-bold uppercase text-gray-500 tracking-wider">Components</h2>
+                </div>
+                
+                <div class="p-4" id="component-library">
+                    <!-- Typography -->
+                    <div class="mb-6">
+                        <h3 class="text-xs font-semibold text-gray-400 mb-3 uppercase">Typography</h3>
+                        
+                        <div class="library-item" data-type="h1">
+                            <i class="fa-solid fa-heading text-gray-400"></i>
+                            <span class="text-sm font-medium">Heading 1</span>
+                        </div>
+                        <div class="library-item" data-type="h2">
+                            <i class="fa-solid fa-heading text-gray-400 text-sm"></i>
+                            <span class="text-sm font-medium">Heading 2</span>
+                        </div>
+                        <div class="library-item" data-type="paragraph">
+                            <i class="fa-solid fa-align-left text-gray-400"></i>
+                            <span class="text-sm font-medium">Paragraph</span>
+                        </div>
+                         <div class="library-item" data-type="blockquote">
+                            <i class="fa-solid fa-quote-right text-gray-400"></i>
+                            <span class="text-sm font-medium">Quote</span>
+                        </div>
+                    </div>
+
+                    <!-- Media & Layout -->
+                    <div class="mb-6">
+                        <h3 class="text-xs font-semibold text-gray-400 mb-3 uppercase">Media & Content</h3>
+                        
+                        <div class="library-item" data-type="image">
+                            <i class="fa-regular fa-image text-gray-400"></i>
+                            <span class="text-sm font-medium">Image</span>
+                        </div>
+                        <div class="library-item" data-type="button">
+                            <i class="fa-solid fa-link text-gray-400"></i>
+                            <span class="text-sm font-medium">Button Link</span>
+                        </div>
+                        <div class="library-item" data-type="divider">
+                            <i class="fa-solid fa-minus text-gray-400"></i>
+                            <span class="text-sm font-medium">Divider</span>
+                        </div>
+                         <div class="library-item" data-type="chart">
+                            <i class="fa-solid fa-chart-pie text-gray-400"></i>
+                            <span class="text-sm font-medium">Chart / Graph</span>
+                        </div>
+                    </div>
+                    
+                    <!-- Layout -->
+                    <div class="mb-6">
+                        <h3 class="text-xs font-semibold text-gray-400 mb-3 uppercase">Layout Blocks</h3>
+                        
+                        <div class="library-item" data-type="panel">
+                            <i class="fa-regular fa-square text-gray-400"></i>
+                            <span class="text-sm font-medium">Panel / Box</span>
+                        </div>
+                        <div class="library-item" data-type="text-box">
+                            <i class="fa-solid fa-font text-gray-400"></i>
+                            <span class="text-sm font-medium">Text Box</span>
+                        </div>
+                        <div class="library-item" data-type="card">
+                            <i class="fa-regular fa-id-card text-gray-400"></i>
+                            <span class="text-sm font-medium">Card Widget</span>
+                        </div>
+                        <div class="library-item" data-type="hero">
+                            <i class="fa-solid fa-panorama text-gray-400"></i>
+                            <span class="text-sm font-medium">Hero Container</span>
+                        </div>
+                    </div>
+                </div>
+            </aside>
+
+            <!-- Center: Canvas Area -->
+            <main class="canvas-container" id="canvas-scroll-area">
+                <div class="canvas-area" id="builder-canvas" style="width: 1000px; height: 800px;">
+                    <!-- Absolute positioned dropped components will go here -->
+                </div>
+            </main>
+
+            <!-- Right Sidebar: Properties Panel -->
+            <aside class="sidebar sidebar-right bg-white">
+                <div class="p-4 border-b border-gray-200 bg-gray-50 flex justify-between items-center sticky top-0 z-10">
+                    <h2 id="panel-title" class="text-xs font-bold uppercase text-gray-500 tracking-wider">Canvas Settings</h2>
+                    <span id="selection-type" class="text-xs text-blue-600 bg-blue-50 px-2 py-1 rounded font-medium hidden">None</span>
+                </div>
+                
+                <div id="properties-panel" class="py-4 h-full overflow-y-auto pb-20">
+                    <!-- Default Canvas Settings (shown when nothing selected) -->
+                    <div id="canvas-settings-panel">
+                        <div class="property-group">
+                            <label class="property-label">Page Width (px)</label>
+                            <input type="number" class="property-input" value="1000" id="setting-width" onchange="updateCanvasSettings()">
+                        </div>
+                        <div class="property-group">
+                            <label class="property-label">Page Height (px)</label>
+                            <input type="number" class="property-input" value="800" id="setting-height" onchange="updateCanvasSettings()">
+                        </div>
+                        <div class="property-group">
+                            <label class="property-label">Snap Resolution (px)</label>
+                            <select class="property-input" id="setting-snap" onchange="updateCanvasSettings()">
+                                <option value="1">1px (Free move)</option>
+                                <option value="10">10px</option>
+                                <option value="20" selected>20px</option>
+                                <option value="50">50px</option>
+                            </select>
+                        </div>
+                        <div class="property-group">
+                            <label class="property-label">Background Color</label>
+                            <div class="flex items-center gap-2">
+                                <input type="color" id="setting-bgcolor" value="#ffffff" oninput="updateCanvasSettings()" class="h-8 w-8 cursor-pointer rounded">
+                                <input type="text" id="setting-bgcolor-text" value="#ffffff" onchange="document.getElementById('setting-bgcolor').value=this.value; updateCanvasSettings()" class="property-input flex-1 font-mono text-sm">
+                            </div>
+                        </div>
+                        <div class="property-group">
+                            <label class="property-label">Text Theme</label>
+                            <select class="property-input" id="setting-theme" onchange="updateCanvasSettings()">
+                                <option value="light">Light (Dark Text)</option>
+                                <option value="dark">Dark (Light Text)</option>
+                            </select>
+                        </div>
+                    </div>
+                    
+                    <!-- Dynamic Component Properties -->
+                    <div id="dynamic-properties" class="hidden"></div>
+                </div>
+            </aside>
+        </div>
+    </div>
+
+    <!-- Data Import Modal -->
+    <div id="data-import-modal" class="modal-overlay">
+        <div class="modal-content">
+            <h3 class="text-lg font-bold mb-2"><i class="fa-solid fa-file-csv mr-2"></i>Import CSV Data</h3>
+            <p class="text-sm text-gray-600 mb-4">Paste your CSV data below. The first row or column will be used as labels.</p>
+            <textarea id="csv-data-input" class="w-full p-3 border border-gray-300 rounded-md mb-4 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 font-mono text-sm" rows="6" placeholder="Label1, Label2, Label3\n10, 25, 15\n\nOR\n\nLabel1, 10\nLabel2, 25\nLabel3, 15"></textarea>
+            <div class="flex justify-end gap-2">
+                <button onclick="closeModal('data-import-modal')" class="px-4 py-2 bg-gray-200 text-gray-700 rounded hover:bg-gray-300">Cancel</button>
+                <button onclick="processCSVImport()" class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700">Import Data</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Custom Alert Modal -->
+    <div id="alert-modal" class="modal-overlay">
+        <div class="modal-content">
+            <h3 id="alert-title" class="text-lg font-bold mb-2">Notice</h3>
+            <p id="alert-message" class="text-gray-600 mb-6">Message goes here.</p>
+            <div class="flex justify-end">
+                <button onclick="closeModal('alert-modal')" class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700">OK</button>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Preview Modal -->
+    <div id="preview-modal" class="fixed inset-0 bg-black bg-opacity-75 hidden z-50 flex-col">
+        <div class="flex justify-between items-center p-4 bg-gray-900 text-white">
+            <h3 class="font-bold">Live Preview</h3>
+            <div class="flex gap-2">
+                <button onclick="document.getElementById('preview-iframe').style.width = '100%'" class="p-2 hover:bg-gray-700 rounded"><i class="fa-solid fa-desktop"></i></button>
+                <button onclick="document.getElementById('preview-iframe').style.width = '768px'" class="p-2 hover:bg-gray-700 rounded"><i class="fa-solid fa-tablet-screen-button"></i></button>
+                <button onclick="document.getElementById('preview-iframe').style.width = '375px'" class="p-2 hover:bg-gray-700 rounded"><i class="fa-solid fa-mobile-screen"></i></button>
+                <button onclick="closeModal('preview-modal')" class="ml-4 p-2 bg-red-600 hover:bg-red-700 rounded"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+        </div>
+        <div class="flex-1 overflow-auto flex justify-center bg-gray-800 p-4">
+            <iframe id="preview-iframe" class="bg-white w-full h-full shadow-2xl transition-all duration-300 rounded" src="about:blank"></iframe>
+        </div>
+    </div>
+
+    <!-- AI Prompt Modal -->
+    <div id="ai-modal" class="modal-overlay">
+        <div class="modal-content">
+            <h3 class="text-lg font-bold mb-2 text-purple-700"><i class="fa-solid fa-wand-magic-sparkles mr-2"></i>AI Assistant</h3>
+            <p class="text-sm text-gray-600 mb-4" id="ai-modal-desc">Describe what you want to generate.</p>
+            <textarea id="ai-prompt-input" class="w-full p-3 border border-gray-300 rounded-md mb-4 focus:ring-2 focus:ring-purple-500 focus:border-purple-500" rows="3" placeholder="E.g., A catchy headline about sustainable coffee..."></textarea>
+            <div class="flex justify-end gap-2">
+                <button onclick="closeModal('ai-modal')" class="px-4 py-2 bg-gray-200 text-gray-700 rounded hover:bg-gray-300">Cancel</button>
+                <button onclick="executeAI()" class="px-4 py-2 bg-purple-600 text-white rounded hover:bg-purple-700 flex items-center gap-2">
+                    <span>Generate</span>
+                    <i class="fa-solid fa-sparkles"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Templates Modal -->
+    <div id="templates-modal" class="modal-overlay">
+        <div class="modal-content max-w-2xl w-full">
+            <h3 class="text-xl font-bold mb-4 text-gray-800"><i class="fa-solid fa-layer-group mr-2 text-purple-600"></i>Start from a Template</h3>
+            <p class="text-sm text-gray-600 mb-6">Choosing a template will clear your current canvas. Select a starting point:</p>
+            
+            <div class="grid grid-cols-2 gap-4">
+                <div class="border border-gray-200 rounded-lg p-4 cursor-pointer hover:border-purple-500 hover:bg-purple-50 transition-all" onclick="loadTemplate('landing')">
+                    <h4 class="font-bold text-purple-700 mb-1">Landing Page</h4>
+                    <p class="text-xs text-gray-500">Hero banner, feature panels, and call to action.</p>
+                </div>
+                <div class="border border-gray-200 rounded-lg p-4 cursor-pointer hover:border-purple-500 hover:bg-purple-50 transition-all" onclick="loadTemplate('slide')">
+                    <h4 class="font-bold text-purple-700 mb-1">Presentation Slide</h4>
+                    <p class="text-xs text-gray-500">Clean title, large image, and bullet points.</p>
+                </div>
+                <div class="border border-gray-200 rounded-lg p-4 cursor-pointer hover:border-purple-500 hover:bg-purple-50 transition-all" onclick="loadTemplate('dashboard')">
+                    <h4 class="font-bold text-purple-700 mb-1">Dashboard Concept</h4>
+                    <p class="text-xs text-gray-500">Sidebar layout, metrics panels, and charts.</p>
+                </div>
+                <div class="border border-gray-200 rounded-lg p-4 cursor-pointer hover:border-purple-500 hover:bg-purple-50 transition-all" onclick="loadTemplate('article')">
+                    <h4 class="font-bold text-purple-700 mb-1">Article / Proposal</h4>
+                    <p class="text-xs text-gray-500">Structured typography, quotes, and centered flow.</p>
+                </div>
+            </div>
+            
+            <div class="flex justify-end mt-6">
+                <button onclick="closeModal('templates-modal')" class="px-4 py-2 bg-gray-200 text-gray-700 rounded hover:bg-gray-300">Cancel</button>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Loading Overlay -->
+    <div id="loading-overlay" class="fixed inset-0 bg-black bg-opacity-50 z-[150] hidden flex-col justify-center items-center text-white">
+        <div class="animate-spin rounded-full h-12 w-12 border-4 border-white border-t-purple-500 mb-4"></div>
+        <p class="text-lg font-semibold animate-pulse" id="loading-text">AI is thinking...</p>
+    </div>
+
+    <script>
+        // 1. Application State
+        const AppState = {
+            components: [], // { id, type, x, y, width, height, zIndex, props }
+            selectedId: null,
+            draggedType: null,
+            chartInstances: {},
+            nextZIndex: 2,
+            canvasSettings: {
+                width: 1000,
+                height: 800,
+                snap: 20,
+                bgColor: '#ffffff',
+                theme: 'light' // 'light' or 'dark'
+            }
+        };
+
+        const generateId = () => 'comp_' + Math.random().toString(36).substr(2, 9);
+
+        // Utilities
+        function showAlert(title, message) {
+            document.getElementById('alert-title').innerText = title;
+            document.getElementById('alert-message').innerText = message;
+            document.getElementById('alert-modal').classList.add('active');
+        }
+
+        function closeModal(modalId) {
+            document.getElementById(modalId).classList.remove('active');
+            if(modalId === 'preview-modal') document.getElementById('preview-modal').classList.add('hidden');
+        }
+
+        // 2. Component Definitions Repository
+        // Note: Every component now has default width/height and renders inside a .comp-inner box
+        const ComponentRegistry = {
+            'h1': {
+                name: 'Heading 1',
+                defaultW: 400, defaultH: 60,
+                defaults: { text: 'Main Title', align: 'left', color: '#111827' },
+                renderHTML: (props) => `<div class="comp-inner flex items-center justify-${props.align === 'left' ? 'start' : props.align === 'right' ? 'end' : 'center'}">
+                    <h1 class="text-4xl font-extrabold tracking-tight w-full" style="color: ${props.color}; text-align: ${props.align};">${props.text}</h1></div>`,
+                properties: [
+                    { name: 'text', type: 'textarea', label: 'Text Content' },
+                    { name: 'align', type: 'select', label: 'Alignment', options: ['left', 'center', 'right'] },
+                    { name: 'color', type: 'color', label: 'Text Color' }
+                ]
+            },
+            'h2': {
+                name: 'Heading 2',
+                defaultW: 300, defaultH: 50,
+                defaults: { text: 'Subtitle Heading', align: 'left', color: '#374151' },
+                renderHTML: (props) => `<div class="comp-inner flex items-center justify-${props.align === 'left' ? 'start' : props.align === 'right' ? 'end' : 'center'}">
+                    <h2 class="text-2xl font-bold tracking-tight w-full" style="color: ${props.color}; text-align: ${props.align};">${props.text}</h2></div>`,
+                properties: [
+                    { name: 'text', type: 'textarea', label: 'Text Content' },
+                    { name: 'align', type: 'select', label: 'Alignment', options: ['left', 'center', 'right'] },
+                    { name: 'color', type: 'color', label: 'Text Color' }
+                ]
+            },
+            'paragraph': {
+                name: 'Paragraph',
+                defaultW: 400, defaultH: 100,
+                defaults: { text: 'Type your content here...', align: 'left', size: 'base', color: '#4b5563' },
+                renderHTML: (props) => `<div class="comp-inner"><p class="text-${props.size} leading-relaxed w-full h-full overflow-hidden" style="color: ${props.color}; text-align: ${props.align};">${props.text.replace(/\n/g, '<br>')}</p></div>`,
+                properties: [
+                    { name: 'text', type: 'textarea', label: 'Text Content' },
+                    { name: 'align', type: 'select', label: 'Alignment', options: ['left', 'center', 'right', 'justify'] },
+                    { name: 'size', type: 'select', label: 'Text Size', options: ['sm', 'base', 'lg', 'xl'] },
+                    { name: 'color', type: 'color', label: 'Text Color' }
+                ]
+            },
+            'blockquote': {
+                name: 'Quote Block',
+                defaultW: 500, defaultH: 120,
+                defaults: { text: 'A brilliant quote goes here.', author: '- Anonymous', color: '#111827', borderColor: '#3b82f6' },
+                renderHTML: (props) => `<div class="comp-inner flex flex-col justify-center" style="border-left: 4px solid ${props.borderColor}; padding-left: 1.5rem;">
+                    <p class="text-xl italic font-medium mb-2" style="color: ${props.color};">"${props.text}"</p>
+                    <p class="text-sm font-semibold text-gray-500">${props.author}</p></div>`,
+                properties: [
+                    { name: 'text', type: 'textarea', label: 'Quote Text' },
+                    { name: 'author', type: 'text', label: 'Author' },
+                    { name: 'color', type: 'color', label: 'Text Color' },
+                    { name: 'borderColor', type: 'color', label: 'Accent Color' }
+                ]
+            },
+            'image': {
+                name: 'Image',
+                defaultW: 300, defaultH: 200,
+                defaults: { url: 'https://placehold.co/600x400/e2e8f0/64748b?text=Image', objectFit: 'cover', rounded: 'md' },
+                renderHTML: (props) => `<div class="comp-inner"><img src="${props.url}" class="w-full h-full object-${props.objectFit} rounded-${props.rounded} shadow-sm pointer-events-none"/></div>`,
+                properties: [
+                    { name: 'url', type: 'text', label: 'Image URL' },
+                    { name: 'objectFit', type: 'select', label: 'Fit', options: ['cover', 'contain', 'fill'] },
+                    { name: 'rounded', type: 'select', label: 'Border Radius', options: ['none', 'md', 'lg', 'full'] }
+                ]
+            },
+            'button': {
+                name: 'Button',
+                defaultW: 150, defaultH: 50,
+                defaults: { text: 'Click Here', url: '#', type: 'solid', color: '#3b82f6', radius: 'md' },
+                renderHTML: (props) => {
+                    const style = props.type === 'solid' ? `background-color: ${props.color}; color: white; border: 1px solid ${props.color};` : `background-color: transparent; color: ${props.color}; border: 2px solid ${props.color};`;
+                    return `<div class="comp-inner flex items-center justify-center">
+                        <a href="${props.url}" onclick="event.preventDefault()" class="w-full h-full flex items-center justify-center font-semibold rounded-${props.radius} shadow-sm" style="${style}">${props.text}</a>
+                    </div>`;
+                },
+                properties: [
+                    { name: 'text', type: 'text', label: 'Button Text' },
+                    { name: 'url', type: 'text', label: 'Link URL' },
+                    { name: 'color', type: 'color', label: 'Color' },
+                    { name: 'type', type: 'select', label: 'Style', options: ['solid', 'outline'] },
+                    { name: 'radius', type: 'select', label: 'Border Radius', options: ['none', 'md', 'full'] }
+                ]
+            },
+            'divider': {
+                name: 'Divider',
+                defaultW: 400, defaultH: 20,
+                defaults: { color: '#e2e8f0', thickness: '2' },
+                renderHTML: (props) => `<div class="comp-inner flex items-center w-full h-full"><div style="width: 100%; border-top: ${props.thickness}px solid ${props.color};"></div></div>`,
+                properties: [
+                    { name: 'color', type: 'color', label: 'Line Color' },
+                    { name: 'thickness', type: 'number', label: 'Thickness (px)' }
+                ]
+            },
+            'panel': {
+                name: 'Panel / Box',
+                defaultW: 300, defaultH: 200,
+                defaults: { bgColor: '#ffffff', borderColor: '#e2e8f0', borderWidth: '1', radius: 'lg', shadow: 'md' },
+                renderHTML: (props) => `<div class="comp-inner rounded-${props.radius} shadow-${props.shadow} w-full h-full" style="background-color: ${props.bgColor}; border: ${props.borderWidth}px solid ${props.borderColor};"></div>`,
+                properties: [
+                    { name: 'bgColor', type: 'color', label: 'Background Color' },
+                    { name: 'borderColor', type: 'color', label: 'Border Color' },
+                    { name: 'borderWidth', type: 'number', label: 'Border Width (px)' },
+                    { name: 'radius', type: 'select', label: 'Corners', options: ['none', 'md', 'lg', 'xl', 'full'] },
+                    { name: 'shadow', type: 'select', label: 'Shadow', options: ['none', 'sm', 'md', 'lg', 'xl', '2xl'] }
+                ]
+            },
+            'text-box': {
+                name: 'Text Box',
+                defaultW: 400, defaultH: 150,
+                defaults: { text: 'Add your custom text here. You can resize this box and change its background.', color: '#1f2937', bgColor: '#f1f5f9', align: 'left', size: 'base', radius: 'md' },
+                renderHTML: (props) => `<div class="comp-inner rounded-${props.radius} w-full h-full p-4 overflow-hidden" style="background-color: ${props.bgColor};">
+                    <p class="text-${props.size} w-full h-full overflow-hidden" style="color: ${props.color}; text-align: ${props.align};">${props.text.replace(/\n/g, '<br>')}</p></div>`,
+                properties: [
+                    { name: 'text', type: 'textarea', label: 'Text Content' },
+                    { name: 'bgColor', type: 'color', label: 'Background Color' },
+                    { name: 'color', type: 'color', label: 'Text Color' },
+                    { name: 'align', type: 'select', label: 'Alignment', options: ['left', 'center', 'right', 'justify'] },
+                    { name: 'size', type: 'select', label: 'Text Size', options: ['sm', 'base', 'lg', 'xl', '2xl'] },
+                    { name: 'radius', type: 'select', label: 'Border Radius', options: ['none', 'md', 'lg', 'xl'] }
+                ]
+            },
+            'card': {
+                name: 'Card Widget',
+                defaultW: 300, defaultH: 350,
+                defaults: { title: 'Card Title', text: 'This is a versatile card element. Resize it to fit your needs.', img: 'https://placehold.co/400x200/e2e8f0/64748b?text=Image', btnText: 'Action', btnUrl: '#', btnColor: '#3b82f6', bgColor: '#ffffff', radius: 'lg' },
+                renderHTML: (props) => `<div class="comp-inner bg-[${props.bgColor}] rounded-${props.radius} shadow-md border border-gray-200 flex flex-col h-full w-full overflow-hidden" style="background-color: ${props.bgColor};">
+                    <img src="${props.img}" class="w-full h-1/2 object-cover min-h-[100px]" alt="Card image"/>
+                    <div class="p-4 flex flex-col flex-1">
+                        <h3 class="text-lg font-bold mb-1">${props.title}</h3>
+                        <p class="text-sm opacity-80 mb-3 flex-1 overflow-hidden">${props.text}</p>
+                        ${props.btnText ? `<a href="${props.btnUrl}" onclick="event.preventDefault()" class="text-white px-3 py-1.5 rounded text-sm w-max pointer-events-none" style="background-color: ${props.btnColor}">${props.btnText}</a>` : ''}
+                    </div>
+                </div>`,
+                properties: [
+                    { name: 'title', type: 'text', label: 'Title' },
+                    { name: 'text', type: 'textarea', label: 'Description' },
+                    { name: 'img', type: 'text', label: 'Image URL' },
+                    { name: 'btnText', type: 'text', label: 'Button Text (Clear to hide)' },
+                    { name: 'btnUrl', type: 'text', label: 'Button URL' },
+                    { name: 'btnColor', type: 'color', label: 'Button Color' },
+                    { name: 'bgColor', type: 'color', label: 'Card Background' },
+                    { name: 'radius', type: 'select', label: 'Corners', options: ['none', 'md', 'lg', 'xl'] }
+                ]
+            },
+            'hero': {
+                name: 'Hero Container',
+                defaultW: 800, defaultH: 300,
+                defaults: { title: 'Welcome', subtitle: 'A brief description.', bgUrl: 'https://images.unsplash.com/photo-1557683316-973673baf926?q=80&w=1200&auto=format&fit=crop', overlayColor: 'rgba(0,0,0,0.6)' },
+                renderHTML: (props) => `<div class="comp-inner relative flex items-center justify-center overflow-hidden rounded-lg w-full h-full">
+                        ${props.bgUrl ? `<div class="absolute inset-0 bg-cover bg-center" style="background-image: url('${props.bgUrl}');"></div>` : ''}
+                        <div class="absolute inset-0" style="background-color: ${props.overlayColor}; pointer-events: none;"></div>
+                        <div class="relative z-10 text-center px-4 w-full pointer-events-none">
+                            <h1 class="text-4xl md:text-5xl font-extrabold text-white mb-4 drop-shadow-md">${props.title}</h1>
+                            <p class="text-xl text-gray-200 drop-shadow">${props.subtitle}</p>
+                        </div>
+                    </div>`,
+                properties: [
+                    { name: 'title', type: 'text', label: 'Main Title' },
+                    { name: 'subtitle', type: 'textarea', label: 'Subtitle' },
+                    { name: 'bgUrl', type: 'text', label: 'Background Image URL' },
+                    { name: 'overlayColor', type: 'text', label: 'Overlay Color (rgba/hex)' }
+                ]
+            },
+            'chart': {
+                name: 'Dynamic Chart',
+                defaultW: 400, defaultH: 300,
+                defaults: { 
+                    title: 'Data Series', 
+                    type: 'bar',
+                    labels: 'Jan, Feb, Mar, Apr', 
+                    data: '12, 19, 15, 22', 
+                    color: '#3b82f6', 
+                    bg: '#ffffff',
+                    showLegend: 'false'
+                },
+                renderHTML: (props, id) => `<div class="comp-inner flex flex-col items-center rounded-lg border border-gray-100 shadow-sm p-3 w-full h-full" style="background-color: ${props.bg};">
+                        <h3 class="text-sm font-bold text-gray-700 mb-2">${props.title}</h3>
+                        <div class="flex-1 w-full relative" style="min-height: 0;">
+                            <canvas id="chart-${id}" data-type="${props.type}" data-labels="${props.labels}" data-values="${props.data}" data-color="${props.color}" data-legend="${props.showLegend}"></canvas>
+                        </div>
+                    </div>`,
+                properties: [
+                    { name: 'title', type: 'text', label: 'Chart Title' },
+                    { name: 'type', type: 'select', label: 'Chart Type', options: ['bar', 'line', 'pie', 'doughnut'] },
+                    { name: 'labels', type: 'text', label: 'Labels (comma separated)' },
+                    { name: 'data', type: 'text', label: 'Values (comma separated)' },
+                    { name: 'import', type: 'button', label: 'Import CSV Data' },
+                    { name: 'color', type: 'color', label: 'Primary Color' },
+                    { name: 'bg', type: 'color', label: 'Background Color' },
+                    { name: 'showLegend', type: 'select', label: 'Show Legend', options: ['true', 'false'] }
+                ]
+            }
+        };
+
+        // 3. Initialization and Custom Drag & Drop Logic
+        document.addEventListener('DOMContentLoaded', () => {
+            setupLibraryDrag();
+            setupCanvasInteraction();
+            updateCanvasSettings(); // Initial UI sync
+        });
+
+        function setupLibraryDrag() {
+            const libraryItems = document.querySelectorAll('.library-item');
+            libraryItems.forEach(item => {
+                item.setAttribute('draggable', true);
+                item.addEventListener('dragstart', (e) => {
+                    AppState.draggedType = item.dataset.type;
+                    e.dataTransfer.setData('text/plain', item.dataset.type);
+                    e.dataTransfer.effectAllowed = 'copy';
+                });
+            });
+
+            const canvasEl = document.getElementById('builder-canvas');
+            canvasEl.addEventListener('dragover', e => e.preventDefault());
+            
+            canvasEl.addEventListener('drop', (e) => {
+                e.preventDefault();
+                const type = e.dataTransfer.getData('text/plain') || AppState.draggedType;
+                if (type && ComponentRegistry[type]) {
+                    // Calculate drop coordinates relative to canvas
+                    const rect = canvasEl.getBoundingClientRect();
+                    let x = e.clientX - rect.left;
+                    let y = e.clientY - rect.top;
+
+                    // Apply snap
+                    x = Math.round(x / AppState.canvasSettings.snap) * AppState.canvasSettings.snap;
+                    y = Math.round(y / AppState.canvasSettings.snap) * AppState.canvasSettings.snap;
+
+                    addComponent(type, x, y);
+                    AppState.draggedType = null;
+                }
+            });
+        }
+
+        // Pointer tracking variables for Moving and Resizing
+        let actionState = { type: null, id: null, startX: 0, startY: 0, initX: 0, initY: 0, initW: 0, initH: 0 };
+
+        function setupCanvasInteraction() {
+            const canvasEl = document.getElementById('builder-canvas');
+            
+            // Deselect when clicking empty canvas
+            canvasEl.addEventListener('mousedown', (e) => {
+                if(e.target.id === 'builder-canvas') {
+                    selectComponent(null);
+                }
+            });
+
+            // Global move/up listeners to handle fast dragging outside component bounds
+            window.addEventListener('mousemove', handlePointerMove);
+            window.addEventListener('mouseup', handlePointerUp);
+        }
+
+        function startComponentDrag(e, id) {
+            if(e.button !== 0) return; // Only left click
+            if(e.target.closest('.component-actions') || e.target.closest('.resize-handle')) return;
+            
+            const comp = AppState.components.find(c => c.id === id);
+            if(!comp) return;
+
+            actionState = {
+                type: 'move', id: id,
+                startX: e.clientX, startY: e.clientY,
+                initX: comp.x, initY: comp.y
+            };
+            
+            selectComponent(id);
+            document.getElementById(id).classList.add('is-dragging');
+            e.stopPropagation();
+        }
+
+        function startComponentResize(e, id) {
+            if(e.button !== 0) return;
+            const comp = AppState.components.find(c => c.id === id);
+            if(!comp) return;
+
+            actionState = {
+                type: 'resize', id: id,
+                startX: e.clientX, startY: e.clientY,
+                initW: comp.width, initH: comp.height
+            };
+            e.stopPropagation();
+        }
+
+        function handlePointerMove(e) {
+            if (!actionState.type || !actionState.id) return;
+            
+            const dx = e.clientX - actionState.startX;
+            const dy = e.clientY - actionState.startY;
+            const comp = AppState.components.find(c => c.id === actionState.id);
+            const el = document.getElementById(actionState.id);
+            const snap = AppState.canvasSettings.snap;
+
+            if (actionState.type === 'move') {
+                let newX = actionState.initX + dx;
+                let newY = actionState.initY + dy;
+                
+                // Keep within canvas bounds
+                newX = Math.max(0, Math.min(newX, AppState.canvasSettings.width - comp.width));
+                newY = Math.max(0, Math.min(newY, AppState.canvasSettings.height - comp.height));
+
+                comp.x = Math.round(newX / snap) * snap;
+                comp.y = Math.round(newY / snap) * snap;
+                el.style.left = comp.x + 'px';
+                el.style.top = comp.y + 'px';
+            } 
+            else if (actionState.type === 'resize') {
+                let newW = actionState.initW + dx;
+                let newH = actionState.initH + dy;
+                
+                // Minimum size and canvas bounds
+                newW = Math.max(snap, Math.min(newW, AppState.canvasSettings.width - comp.x));
+                newH = Math.max(snap, Math.min(newH, AppState.canvasSettings.height - comp.y));
+
+                comp.width = Math.round(newW / snap) * snap;
+                comp.height = Math.round(newH / snap) * snap;
+                el.style.width = comp.width + 'px';
+                el.style.height = comp.height + 'px';
+                
+                // Need to re-render charts on resize
+                if(comp.type === 'chart') initializeCharts();
+            }
+        }
+
+        function handlePointerUp() {
+            if (actionState.type) {
+                if(actionState.type === 'move') {
+                    const el = document.getElementById(actionState.id);
+                    if(el) el.classList.remove('is-dragging');
+                }
+                actionState = { type: null, id: null };
+                renderPropertiesPanel(); // Update properties if geometry changed
+            }
+        }
+
+        // 4. Core Canvas Operations
+        function addComponent(type, x = 0, y = 0) {
+            const def = ComponentRegistry[type];
+            if (!def) return;
+
+            const newComponent = {
+                id: generateId(), type: type,
+                x: x, y: y,
+                width: def.defaultW, height: def.defaultH,
+                zIndex: AppState.nextZIndex++,
+                props: JSON.parse(JSON.stringify(def.defaults))
+            };
+
+            AppState.components.push(newComponent);
+            renderCanvas();
+            setTimeout(() => selectComponent(newComponent.id), 10);
+        }
+
+        function renderCanvas() {
+            const canvasEl = document.getElementById('builder-canvas');
+            canvasEl.innerHTML = '';
+
+            AppState.components.forEach((comp) => {
+                const def = ComponentRegistry[comp.type];
+                
+                const wrapper = document.createElement('div');
+                wrapper.className = `canvas-component-wrapper ${AppState.selectedId === comp.id ? 'selected' : ''}`;
+                wrapper.id = comp.id;
+                
+                // Apply absolute positioning
+                wrapper.style.left = `${comp.x}px`;
+                wrapper.style.top = `${comp.y}px`;
+                wrapper.style.width = `${comp.width}px`;
+                wrapper.style.height = `${comp.height}px`;
+                wrapper.style.zIndex = comp.zIndex;
+                
+                const actionsHtml = `
+                    <div class="component-actions">
+                        <button class="action-btn" onclick="sendToBack('${comp.id}', event)" title="Send to Back"><i class="fa-solid fa-angles-down"></i></button>
+                        <button class="action-btn" onclick="sendBackward('${comp.id}', event)" title="Send Backward"><i class="fa-solid fa-angle-down"></i></button>
+                        <button class="action-btn" onclick="bringForward('${comp.id}', event)" title="Bring Forward"><i class="fa-solid fa-angle-up"></i></button>
+                        <button class="action-btn" onclick="bringToFront('${comp.id}', event)" title="Bring to Front"><i class="fa-solid fa-angles-up"></i></button>
+                        <button class="action-btn" onclick="duplicateComponent('${comp.id}', event)" title="Duplicate"><i class="fa-regular fa-copy ml-1 border-l border-white/20 pl-2"></i></button>
+                        <button class="action-btn text-red-200" onclick="deleteComponent('${comp.id}', event)" title="Delete"><i class="fa-solid fa-trash"></i></button>
+                    </div>
+                    <div class="resize-handle" onmousedown="startComponentResize(event, '${comp.id}')"></div>
+                `;
+                
+                wrapper.innerHTML = actionsHtml + def.renderHTML(comp.props, comp.id);
+                wrapper.addEventListener('mousedown', (e) => startComponentDrag(e, comp.id));
+
+                canvasEl.appendChild(wrapper);
+            });
+
+            initializeCharts();
+        }
+
+        function initializeCharts() {
+            AppState.components.forEach(comp => {
+                if (comp.type === 'chart') {
+                    const ctx = document.getElementById(`chart-${comp.id}`);
+                    if (!ctx) return;
+
+                    if (AppState.chartInstances[comp.id]) AppState.chartInstances[comp.id].destroy();
+
+                    const labels = comp.props.labels.split(',').map(s => s.trim());
+                    const dataVals = comp.props.data.split(',').map(s => parseFloat(s.trim()));
+                    const type = comp.props.type || 'bar';
+                    const showLegend = comp.props.showLegend === 'true';
+                    
+                    // Generate colors for pie/doughnut if only one color is provided
+                    let bgColors = comp.props.color;
+                    if ((type === 'pie' || type === 'doughnut') && dataVals.length > 1) {
+                        bgColors = dataVals.map((_, i) => {
+                            // Simple hue shift for variety
+                            const hue = (parseInt(comp.props.color.slice(1), 16) + (i * 360/dataVals.length)) % 0xFFFFFF;
+                            return '#' + hue.toString(16).padStart(6, '0');
+                        });
+                        // Fallback palette if the above generates bad colors
+                        if(comp.props.color === '#3b82f6') {
+                            bgColors = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6', '#f97316'];
+                        }
+                    }
+
+                    const config = {
+                        type: type,
+                        data: {
+                            labels: labels,
+                            datasets: [{ 
+                                label: comp.props.title, 
+                                data: dataVals, 
+                                backgroundColor: bgColors,
+                                borderColor: type === 'line' ? comp.props.color : '#ffffff',
+                                tension: 0.3,
+                                fill: type !== 'line',
+                                borderWidth: type === 'line' ? 2 : 1
+                            }]
+                        },
+                        options: { 
+                            responsive: true, 
+                            maintainAspectRatio: false, 
+                            plugins: { legend: { display: showLegend } }, 
+                            animation: false 
+                        }
+                    };
+
+                    AppState.chartInstances[comp.id] = new Chart(ctx, config);
+                }
+            });
+        }
+
+        function selectComponent(id) {
+            AppState.selectedId = id;
+            renderCanvas(); 
+            renderPropertiesPanel();
+        }
+
+        // --- Layer Management Functions ---
+        function bringToFront(id, event) {
+            if(event) event.stopPropagation();
+            const comp = AppState.components.find(c => c.id === id);
+            if(comp) { comp.zIndex = AppState.nextZIndex++; renderCanvas(); }
+        }
+
+        function bringForward(id, event) {
+            if(event) event.stopPropagation();
+            const comp = AppState.components.find(c => c.id === id);
+            if(comp) {
+                const higher = AppState.components.filter(c => c.zIndex > comp.zIndex).sort((a,b)=>a.zIndex-b.zIndex)[0];
+                if(higher) {
+                    const temp = comp.zIndex; comp.zIndex = higher.zIndex; higher.zIndex = temp;
+                    renderCanvas();
+                }
+            }
+        }
+
+        function sendBackward(id, event) {
+            if(event) event.stopPropagation();
+            const comp = AppState.components.find(c => c.id === id);
+            if(comp) {
+                const lower = AppState.components.filter(c => c.zIndex < comp.zIndex).sort((a,b)=>b.zIndex-a.zIndex)[0];
+                if(lower) {
+                    const temp = comp.zIndex; comp.zIndex = lower.zIndex; lower.zIndex = temp;
+                    renderCanvas();
+                }
+            }
+        }
+
+        function sendToBack(id, event) {
+            if(event) event.stopPropagation();
+            const comp = AppState.components.find(c => c.id === id);
+            if(comp) {
+                let minZ = Math.min(...AppState.components.map(c => c.zIndex));
+                if(comp.zIndex > minZ) { comp.zIndex = minZ - 1; renderCanvas(); }
+            }
+        }
+
+        function deleteComponent(id, event) {
+            if(event) event.stopPropagation();
+            if (AppState.chartInstances[id]) { AppState.chartInstances[id].destroy(); delete AppState.chartInstances[id]; }
+            AppState.components = AppState.components.filter(c => c.id !== id);
+            if (AppState.selectedId === id) AppState.selectedId = null;
+            renderCanvas(); renderPropertiesPanel();
+        }
+
+        function duplicateComponent(id, event) {
+            if(event) event.stopPropagation();
+            const compToCopy = AppState.components.find(c => c.id === id);
+            if (compToCopy) {
+                const snap = AppState.canvasSettings.snap;
+                addComponent(compToCopy.type, compToCopy.x + snap, compToCopy.y + snap);
+                const newComp = AppState.components[AppState.components.length-1];
+                newComp.props = JSON.parse(JSON.stringify(compToCopy.props));
+                newComp.width = compToCopy.width; newComp.height = compToCopy.height;
+                renderCanvas(); selectComponent(newComp.id);
+            }
+        }
+
+        function updateCanvasSettings() {
+            AppState.canvasSettings.width = parseInt(document.getElementById('setting-width').value) || 1000;
+            AppState.canvasSettings.height = parseInt(document.getElementById('setting-height').value) || 800;
+            AppState.canvasSettings.snap = parseInt(document.getElementById('setting-snap').value) || 20;
+            AppState.canvasSettings.bgColor = document.getElementById('setting-bgcolor').value;
+            AppState.canvasSettings.theme = document.getElementById('setting-theme').value;
+
+            const canvasEl = document.getElementById('builder-canvas');
+            canvasEl.style.width = AppState.canvasSettings.width + 'px';
+            canvasEl.style.height = AppState.canvasSettings.height + 'px';
+            canvasEl.style.backgroundColor = AppState.canvasSettings.bgColor;
+            document.documentElement.style.setProperty('--snap-size', AppState.canvasSettings.snap + 'px');
+            
+            if(AppState.canvasSettings.theme === 'dark') {
+                canvasEl.classList.add('theme-dark');
+            } else {
+                canvasEl.classList.remove('theme-dark');
+            }
+        }
+
+        function renderPropertiesPanel() {
+            const settingsPanel = document.getElementById('canvas-settings-panel');
+            const dynamicPanel = document.getElementById('dynamic-properties');
+            const typeLabel = document.getElementById('selection-type');
+            document.getElementById('panel-title').innerText = AppState.selectedId ? 'Component' : 'Canvas Settings';
+            
+            if (!AppState.selectedId) {
+                settingsPanel.classList.remove('hidden');
+                dynamicPanel.classList.add('hidden');
+                typeLabel.classList.add('hidden');
+                return;
+            }
+
+            settingsPanel.classList.add('hidden');
+            dynamicPanel.classList.remove('hidden');
+            
+            const component = AppState.components.find(c => c.id === AppState.selectedId);
+            const def = ComponentRegistry[component.type];
+            typeLabel.textContent = def.name; typeLabel.classList.remove('hidden');
+
+            let formHtml = '<div class="px-2">';
+            
+            // Add Geometry properties manually
+            formHtml += `<div class="flex gap-2 mb-4 px-4 pb-4 border-b border-gray-200">
+                <div><label class="text-xs text-gray-500 block mb-1">W</label><input type="number" class="property-input py-1 px-2" value="${component.width}" onchange="updateGeometry('width', this.value)"></div>
+                <div><label class="text-xs text-gray-500 block mb-1">H</label><input type="number" class="property-input py-1 px-2" value="${component.height}" onchange="updateGeometry('height', this.value)"></div>
+                <div><label class="text-xs text-gray-500 block mb-1">X</label><input type="number" class="property-input py-1 px-2" value="${component.x}" onchange="updateGeometry('x', this.value)"></div>
+                <div><label class="text-xs text-gray-500 block mb-1">Y</label><input type="number" class="property-input py-1 px-2" value="${component.y}" onchange="updateGeometry('y', this.value)"></div>
+            </div>`;
+
+            def.properties.forEach(prop => {
+                const value = component.props[prop.name] !== undefined ? component.props[prop.name] : '';
+                formHtml += `<div class="property-group">`;
+                
+                let aiBtn = '';
+                if (prop.type === 'textarea' || prop.type === 'text') {
+                    if (prop.name.includes('url') || prop.name === 'img') aiBtn = `<button onclick="openAIModal('image', '${prop.name}')" class="text-xs text-purple-600 hover:text-purple-800 font-semibold flex items-center gap-1 bg-purple-50 px-2 py-1 rounded"><i class="fa-solid fa-image"></i> Gen Image</button>`;
+                    else if (prop.name !== 'alt') aiBtn = `<button onclick="openAIModal('text', '${prop.name}')" class="text-xs text-purple-600 hover:text-purple-800 font-semibold flex items-center gap-1 bg-purple-50 px-2 py-1 rounded"><i class="fa-solid fa-wand-magic-sparkles"></i> AI Write</button>`;
+                }
+
+                formHtml += `<div class="flex justify-between items-end mb-1"><label class="property-label mb-0">${prop.label}</label>${aiBtn}</div>`;
+                
+                if (prop.type === 'textarea') formHtml += `<textarea class="property-input" rows="3" onchange="updateProp('${prop.name}', this.value)" onkeyup="updatePropDelayed('${prop.name}', this.value)">${escapeHtml(value)}</textarea>`;
+                else if (prop.type === 'select') {
+                    formHtml += `<select class="property-input" onchange="updateProp('${prop.name}', this.value)">`;
+                    prop.options.forEach(opt => formHtml += `<option value="${opt}" ${value === opt ? 'selected' : ''}>${opt}</option>`);
+                    formHtml += `</select>`;
+                } else if (prop.type === 'color') {
+                    formHtml += `<div class="flex items-center gap-2">
+                        <input type="color" value="${value}" oninput="updateProp('${prop.name}', this.value)" class="h-8 w-8 cursor-pointer rounded border border-gray-300 p-0">
+                        <input type="text" value="${value}" onchange="updateProp('${prop.name}', this.value)" class="property-input flex-1 font-mono text-sm">
+                    </div>`;
+                } else if (prop.type === 'button') {
+                    if (prop.name === 'import') {
+                        formHtml += `<button onclick="openDataImportModal()" class="w-full py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 text-sm font-medium rounded border border-gray-300 transition-colors"><i class="fa-solid fa-file-import mr-2"></i>Import CSV</button>`;
+                    }
+                } else formHtml += `<input type="${prop.type}" class="property-input" value="${escapeHtml(String(value))}" onchange="updateProp('${prop.name}', this.value)" onkeyup="updatePropDelayed('${prop.name}', this.value)">`;
+                
+                formHtml += `</div>`;
+            });
+            dynamicPanel.innerHTML = formHtml + '</div>';
+        }
+
+        function updateGeometry(key, val) {
+            const comp = AppState.components.find(c => c.id === AppState.selectedId);
+            if(comp) { comp[key] = parseInt(val) || 0; renderCanvas(); }
+        }
+
+        let updateTimeout;
+        function updatePropDelayed(propName, value) { clearTimeout(updateTimeout); updateTimeout = setTimeout(() => updateProp(propName, value), 300); }
+        function updateProp(propName, value) {
+            const comp = AppState.components.find(c => c.id === AppState.selectedId);
+            if (comp) { comp.props[propName] = value; renderCanvas(); }
+        }
+
+        function clearCanvas() {
+            if (AppState.components.length === 0) return;
+            if(confirm("Are you sure you want to clear the entire canvas?")) {
+                Object.values(AppState.chartInstances).forEach(chart => chart.destroy());
+                AppState.chartInstances = {}; AppState.components = []; AppState.selectedId = null;
+                renderCanvas(); renderPropertiesPanel();
+            }
+        }
+        
+        // --- Templates Logic ---
+        function openTemplatesModal() {
+            document.getElementById('templates-modal').classList.add('active');
+        }
+
+        function loadTemplate(templateType) {
+            Object.values(AppState.chartInstances).forEach(chart => chart.destroy());
+            AppState.chartInstances = {};
+            AppState.components = [];
+            AppState.selectedId = null;
+            AppState.nextZIndex = 10;
+            
+            // Adjust canvas size for templates
+            document.getElementById('setting-width').value = 1000;
+            document.getElementById('setting-height').value = templateType === 'dashboard' ? 700 : 1000;
+            updateCanvasSettings();
+            
+            let tpl = [];
+            if(templateType === 'landing') {
+                tpl = [
+                    { type: 'hero', x: 0, y: 0, w: 1000, h: 400, props: { title: 'Elevate Your Workflow', subtitle: 'Build faster, without limits.', bgUrl: 'https://images.unsplash.com/photo-1451187580459-43490279c0fa?q=80&w=1200&auto=format&fit=crop', overlayColor: 'rgba(0,0,0,0.6)' }},
+                    { type: 'h2', x: 360, y: 440, w: 280, h: 50, props: { text: 'Key Features', align: 'center', color: '#1f2937' }},
+                    { type: 'text-box', x: 80, y: 520, w: 260, h: 200, props: { text: 'Lightning Fast\n\nExperience instantaneous feedback with our optimized rendering engine.', color: '#334155', bgColor: '#f1f5f9', align: 'left', size: 'base', radius: 'lg' }},
+                    { type: 'text-box', x: 360, y: 520, w: 280, h: 200, props: { text: 'Total Freedom\n\nPlace elements anywhere on the absolute positioning grid.', color: '#334155', bgColor: '#f1f5f9', align: 'left', size: 'base', radius: 'lg' }},
+                    { type: 'text-box', x: 660, y: 520, w: 260, h: 200, props: { text: 'AI Powered\n\nGenerate images and copy instantly using Gemini integration.', color: '#334155', bgColor: '#f1f5f9', align: 'left', size: 'base', radius: 'lg' }},
+                    { type: 'button', x: 420, y: 760, w: 160, h: 50, props: { text: 'Get Started', url: '#', type: 'solid', color: '#7c3aed', radius: 'md' }}
+                ];
+            } else if(templateType === 'slide') {
+                tpl = [
+                    { type: 'h1', x: 60, y: 80, w: 880, h: 80, props: { text: 'Q3 Financial Review', align: 'left', color: '#111827' }},
+                    { type: 'divider', x: 60, y: 160, w: 880, h: 20, props: { color: '#e2e8f0', thickness: '2' }},
+                    { type: 'image', x: 60, y: 220, w: 460, h: 360, props: { url: 'https://images.unsplash.com/photo-1551288049-bebda4e38f71?q=80&w=800&auto=format&fit=crop', objectFit: 'cover', rounded: 'lg' }},
+                    { type: 'text-box', x: 560, y: 220, w: 380, h: 360, props: { text: '• Revenue up 15% YOY\n\n• Expansion into EU markets successful\n\n• Reduced operational overhead by 8%\n\n• Projecting strong Q4 performance', color: '#1f2937', bgColor: 'transparent', align: 'left', size: 'xl', radius: 'none' }}
+                ];
+            } else if(templateType === 'dashboard') {
+                tpl = [
+                    { type: 'panel', x: 0, y: 0, w: 220, h: 700, props: { bgColor: '#1e293b', borderColor: 'transparent', borderWidth: '0', radius: 'none', shadow: 'none' }},
+                    { type: 'panel', x: 220, y: 0, w: 780, h: 60, props: { bgColor: '#ffffff', borderColor: '#e2e8f0', borderWidth: '1', radius: 'none', shadow: 'sm' }},
+                    { type: 'h2', x: 20, y: 20, w: 180, h: 40, props: { text: 'DashApp', align: 'left', color: '#ffffff' }},
+                    { type: 'text-box', x: 20, y: 100, w: 180, h: 200, props: { text: '🏠 Home\n\n📊 Analytics\n\n⚙️ Settings', color: '#94a3b8', bgColor: 'transparent', align: 'left', size: 'base', radius: 'none' }},
+                    { type: 'chart', x: 260, y: 100, w: 440, h: 300, props: { title: 'Monthly Active Users', type: 'line', labels: 'Jan,Feb,Mar,Apr,May,Jun', data: '120,150,180,240,290,340', color: '#3b82f6', bg: '#ffffff', showLegend: 'false' }},
+                    { type: 'chart', x: 720, y: 100, w: 260, h: 300, props: { title: 'Device Split', type: 'doughnut', labels: 'Mobile,Desktop,Tablet', data: '65,25,10', color: '#8b5cf6', bg: '#ffffff', showLegend: 'true' }},
+                    { type: 'card', x: 260, y: 420, w: 240, h: 240, props: { title: 'New Alert', text: 'Server load is above 85% capacity. Recommend scaling instances.', img: 'https://images.unsplash.com/photo-1544197150-b99a580bb7a8?q=80&w=400&auto=format&fit=crop', btnText: 'Review', btnUrl: '#', btnColor: '#ef4444', bgColor: '#ffffff', radius: 'md' }}
+                ];
+            } else if(templateType === 'article') {
+                tpl = [
+                    { type: 'h1', x: 200, y: 80, w: 600, h: 80, props: { text: 'The Future of Web Design', align: 'center', color: '#111827' }},
+                    { type: 'paragraph', x: 200, y: 180, w: 600, h: 100, props: { text: 'In recent years, the landscape of digital creation has shifted dramatically. Tools are becoming more intuitive, allowing creators to focus purely on the visual architecture rather than getting bogged down in syntax.', align: 'justify', size: 'lg', color: '#4b5563' }},
+                    { type: 'blockquote', x: 150, y: 320, w: 700, h: 120, props: { text: 'Design is not just what it looks like and feels like. Design is how it works.', author: '- Steve Jobs', color: '#1f2937', borderColor: '#10b981' }},
+                    { type: 'paragraph', x: 200, y: 480, w: 600, h: 140, props: { text: 'Absolute positioning canvases offer a paradigm shift. They allow for rapid prototyping and true WYSIWYG experiences. By combining these canvases with AI generation tools, the barrier to entry for beautiful web experiences has been completely removed.', align: 'justify', size: 'lg', color: '#4b5563' }}
+                ];
+            }
+
+            tpl.forEach(c => {
+                const def = ComponentRegistry[c.type];
+                AppState.components.push({
+                    id: generateId(), type: c.type,
+                    x: c.x, y: c.y, width: c.w, height: c.h,
+                    zIndex: AppState.nextZIndex++,
+                    props: { ...def.defaults, ...c.props }
+                });
+            });
+
+            closeModal('templates-modal');
+            renderCanvas();
+        }
+
+        function escapeHtml(unsafe) { return (unsafe || '').replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;"); }
+
+        function generateFinalHTML() {
+            if (AppState.components.length === 0) { showAlert("Empty", "Add components before exporting."); return null; }
+
+            // Sort components by zIndex so DOM order matches visual layer order
+            const sortedComponents = [...AppState.components].sort((a,b) => a.zIndex - b.zIndex);
+            const themeClass = AppState.canvasSettings.theme === 'dark' ? 'text-gray-100' : 'text-gray-800';
+
+            // Generate absolute container matching canvas settings
+            let bodyContent = `
+    <div style="position: relative; width: ${AppState.canvasSettings.width}px; height: ${AppState.canvasSettings.height}px; background-color: ${AppState.canvasSettings.bgColor}; margin: 0 auto; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);" class="${themeClass}">\n`;
+            
+            const needsCharts = sortedComponents.some(c => c.type === 'chart');
+
+            sortedComponents.forEach(comp => {
+                const def = ComponentRegistry[comp.type];
+                bodyContent += `      <!-- Component: ${def.name} -->\n`;
+                // Wrap in absolute div
+                bodyContent += `      <div style="position: absolute; left: ${comp.x}px; top: ${comp.y}px; width: ${comp.width}px; height: ${comp.height}px; z-index: ${comp.zIndex};">\n`;
+                bodyContent += `        ${def.renderHTML(comp.props, comp.id)}\n`;
+                bodyContent += `      </div>\n`;
+            });
+            bodyContent += '    </div>\n';
+
+            let scriptContent = '';
+            if (needsCharts) {
+                scriptContent += `\n    <script src="https://cdn.jsdelivr.net/npm/chart.js"><\/script>
+    <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            document.querySelectorAll('canvas[id^="chart-"]').forEach(ctx => {
+                const type = ctx.dataset.type || 'bar';
+                const labels = ctx.dataset.labels.split(',');
+                const dataVals = ctx.dataset.values.split(',').map(Number);
+                const color = ctx.dataset.color;
+                const showLegend = ctx.dataset.legend === 'true';
+                
+                let bgColors = color;
+                if ((type === 'pie' || type === 'doughnut') && dataVals.length > 1) {
+                    bgColors = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6', '#f97316'];
+                }
+
+                new Chart(ctx, { 
+                    type: type, 
+                    data: {
+                        labels: labels,
+                        datasets: [{ 
+                            label: ctx.parentElement.previousElementSibling.innerText, 
+                            data: dataVals, 
+                            backgroundColor: bgColors,
+                            borderColor: type === 'line' ? color : '#ffffff',
+                            tension: 0.3,
+                            fill: type !== 'line',
+                            borderWidth: type === 'line' ? 2 : 1
+                        }]
+                    }, 
+                    options: { 
+                        responsive: true, 
+                        maintainAspectRatio: false, 
+                        plugins: { legend: { display: showLegend } } 
+                    }
+                });
+            });
+        });
+    <\/script>`;
+            }
+
+            return `<!DOCTYPE html>\n<html lang="en">\n<head>\n    <meta charset="UTF-8">\n    <meta name="viewport" content="width=device-width, initial-scale=1.0">\n    <title>Exported Page</title>\n    <script src="https://cdn.tailwindcss.com"><\/script>\n    <style>body { font-family: 'Inter', sans-serif; background: #f3f4f6; padding-top: 2rem; }</style>\n</head>\n<body>\n${bodyContent}${scriptContent}\n</body>\n</html>`;
+        }
+
+        // --- Data Import Logic ---
+        function openDataImportModal() {
+            document.getElementById('csv-data-input').value = '';
+            document.getElementById('data-import-modal').classList.add('active');
+        }
+
+        function processCSVImport() {
+            const rawData = document.getElementById('csv-data-input').value.trim();
+            if (!rawData) {
+                closeModal('data-import-modal');
+                return;
+            }
+
+            const lines = rawData.split('\\n').map(l => l.trim()).filter(l => l);
+            if (lines.length === 0) return;
+
+            let labels = [];
+            let values = [];
+
+            // Detect format:
+            // Format A: row 1 is labels, row 2 is values (comma separated)
+            // Format B: column 1 is labels, column 2 is values
+            
+            if (lines.length === 2 && lines[0].split(',').length > 1) {
+                // Format A
+                labels = lines[0].split(',').map(s => s.trim());
+                values = lines[1].split(',').map(s => s.trim());
+            } else {
+                // Format B
+                lines.forEach(line => {
+                    const parts = line.split(',');
+                    if (parts.length >= 2) {
+                        labels.push(parts[0].trim());
+                        values.push(parts[1].trim());
+                    } else if (parts.length === 1) {
+                        // Just data, no labels?
+                        values.push(parts[0].trim());
+                        labels.push('Item ' + values.length);
+                    }
+                });
+            }
+
+            if (values.length > 0) {
+                updateProp('labels', labels.join(', '));
+                updateProp('data', values.join(', '));
+                renderPropertiesPanel(); // Refresh UI to show new values
+            } else {
+                showAlert('Import Error', 'Could not parse CSV data. Please check the format.');
+            }
+            
+            closeModal('data-import-modal');
+        }
+
+        function previewCanvas() {
+            const html = generateFinalHTML(); if (!html) return;
+            const modal = document.getElementById('preview-modal');
+            modal.classList.remove('hidden'); modal.classList.add('flex');
+            document.getElementById('preview-iframe').srcdoc = html;
+        }
+
+        function exportHTML() {
+            const html = generateFinalHTML(); if (!html) return;
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+            a.download = 'presentation.html'; document.body.appendChild(a); a.click(); document.body.removeChild(a);
+        }
+
+        // --- Gemini AI Integration (Unchanged from original implementation) ---
+        let currentAITask = { type: null, propName: null };
+        function openAIModal(type, propName) {
+            currentAITask = { type, propName };
+            const input = document.getElementById('ai-prompt-input');
+            document.getElementById('ai-modal-desc').innerText = type === 'text' ? "Describe the text to write." : "Describe the image to generate.";
+            input.value = ''; document.getElementById('ai-modal').classList.add('active'); input.focus();
+        }
+
+        async function executeAI() {
+            const prompt = document.getElementById('ai-prompt-input').value.trim();
+            if (!prompt) return; closeModal('ai-modal');
+            document.getElementById('loading-overlay').classList.remove('hidden'); document.getElementById('loading-overlay').classList.add('flex');
+            
+            try {
+                const result = currentAITask.type === 'text' ? await generateGeminiText(prompt) : await generateGeminiImage(prompt);
+                if (result) { updateProp(currentAITask.propName, result); renderPropertiesPanel(); }
+            } catch (error) { showAlert("AI Error", "Failed to generate content."); }
+            finally { document.getElementById('loading-overlay').classList.add('hidden'); document.getElementById('loading-overlay').classList.remove('flex'); }
+        }
+
+        async function generateGeminiText(userPrompt) {
+            const apiKey = "";
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+            const payload = { contents: [{ parts: [{ text: userPrompt }] }], systemInstruction: { parts: [{ text: "Write concise content. Provide ONLY final text. No markdown." }] } };
+            const res = await fetch(apiUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+            const data = await res.json(); return data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || null;
+        }
+
+        async function generateGeminiImage(userPrompt) {
+            const apiKey = "";
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/imagen-4.0-generate-001:predict?key=${apiKey}`;
+            const payload = { instances: { prompt: userPrompt }, parameters: { sampleCount: 1 } };
+            const res = await fetch(apiUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+            const data = await res.json();
+            return data.predictions?.[0]?.bytesBase64Encoded ? `data:image/png;base64,${data.predictions[0].bytesBase64Encoded}` : null;
+        }
+    </script>
+</body>
+</html>
